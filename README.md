@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/logo-new.svg" width="120" alt="Rooke logo" />
+  <img src="public/logo.svg" width="120" alt="Rooke logo" />
 
   # Rooke
 
