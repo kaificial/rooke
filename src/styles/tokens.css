@@ -117,7 +117,7 @@
   background: var(--dither-25);
 }
 .alert {
-  width: min(420px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 32px));
   border-width: 2px;
   box-shadow: 0 0 0 1px var(--paper), 0 0 0 2px var(--ink), 4px 4px 0 2px var(--ink);
 }

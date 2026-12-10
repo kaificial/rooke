@@ -50,13 +50,17 @@ npm start         # serve dist/ with the little Express server (server.cjs)
 
 ## Playing
 
-**Moving.** Press Start, then click one of your pieces and every legal square for it lights up. Click a lit square to move there. Captures, castling, en passant and pawn promotion all work. When a pawn reaches the far rank, a small picker pops up in the sidebar asking what you want it to become. You can't move before pressing Start, and you can't touch anything while it's the engine's turn.
+**Moving.** Press Start, then click one of your pieces and every legal square for it lights up. Click a lit square to move there. Captures, castling, en passant and pawn promotion all work. When a pawn reaches the far rank, a dialog pops up asking what you want it to become. You can't move before pressing Start, and you can't touch anything while it's the engine's turn.
 
 **Camera.** The board is a real 3D scene, so you can look at it from anywhere. Rotate with left click and drag, zoom with the scroll wheel or trackpad, pan with right click and drag. It starts out looking at the board from white's side, and the camera can't dip below the board.
 
-**Sidebar.** Start and Exit buttons, whose turn it is, a running move list in standard algebraic notation (`Nbd7`, `exd5`, `O-O`, `e8=Q#`), and the "Hide AI Thoughts" toggle (which disappears in sandbox mode since there's nothing to hide).
+**Menu bar.** Across the top of the screen: **Game** (Start, Exit to Title), **View** (AI Thoughts, 1-Bit Dither) and **Engine** (About). The two clocks sit at its right end.
 
-**Clocks and pieces.** Each side gets ten minutes. The clock at the top of the screen highlights whoever's turn it is, and the corners show the pieces each side still has on the board. If someone's time hits zero, the other side wins.
+**Match window.** Start and Exit buttons, whose turn it is, a running move list in standard algebraic notation (`Nbd7`, `exd5`, `O-O`, `e8=Q#`), and the "Hide AI Thoughts" toggle (which disappears in sandbox mode since there's nothing to hide).
+
+**Clocks and pieces.** Each side gets ten minutes. The running clock in the menu bar is shown inverted, and the trays under the menu bar show the pieces each side still has on the board. If someone's time hits zero, the other side wins, and a dialog says how the game ended.
+
+**1-Bit Dither.** An optional look, under View. The board is rendered at half resolution and dithered down to ink, slate and paper like an old 1-bit screen, while the arrows and move markers stay sharp on top. It is off by default and remembered between visits.
 
 **How a game ends.** Checkmate, stalemate, the fifty-move rule, threefold repetition, insufficient material (like king versus king and a bishop) and running out of time are all detected, and the status line tells you which one it was.
 
@@ -70,11 +74,11 @@ This is the part I care most about, so it gets its own section. When it's the en
   <img src="docs/ai-overlay.svg" alt="The overlay: arrows, ghost line and thought log" width="100%" />
 </p>
 
-1. **Arrows.** The engine's best move so far is drawn as a cyan arrow, and it changes as the engine looks deeper and changes its mind. When it finally decides, the arrow turns thick and gold.
-2. **A ghost line.** The first move of the line it's calculating gets a wireframe copy of the piece on its destination square, and the replies it expects after that are traced as a line across the board.
+1. **Arrows.** The engine's best move so far is drawn as a thin dashed arrow, and it changes as the engine looks deeper and changes its mind. When it finally decides, the arrow turns thick and solid. Arrows draw over the pieces so nothing hides them.
+2. **A ghost line.** The first move of the line it's calculating gets a wireframe copy of the piece on its destination square, and the replies it expects after that are traced as a dashed line across the board.
 3. **The text log.** On the right side of the screen. It prints a line each time the engine settles on a better idea ("Thinking about moving Knight to f6 to improve its position (-0.45, depth 6)") and then a final "Decided to move..." line when it commits. The first number is the evaluation in pawns: positive means white is better, negative means black is, and forced mates show up as "White mates in 3". The depth is how many moves ahead it had looked when it thought that.
 
-The engine thinks for about a second, which is faster than anyone can read, so the replay is kept short on purpose. Thoughts from the same depth collapse into the latest one, only the newest five are shown, and they play while the engine is still searching, so watching never makes it slower to move. After the final decision there's a one second pause before the piece actually moves, so there's time to take in the gold arrow instead of the piece just teleporting away. If you hide the thoughts, it skips all that and waits about a third of a second.
+The engine thinks for about a second, which is faster than anyone can read, so the replay is kept short on purpose. Thoughts from the same depth collapse into the latest one, only the newest five are shown, and they play while the engine is still searching, so watching never makes it slower to move. After the final decision there's a one second pause before the piece actually moves, so there's time to take in the solid arrow instead of the piece just teleporting away. If you hide the thoughts, it skips all that and waits about a third of a second.
 
 The reasons in the log ("to control the center", "to capture White's knight") come from a few simple rules of thumb on top of the real search scores. The scores and moves are the engine's actual output. The "why" is a friendly gloss, so treat it as a narrator rather than a grandmaster explaining their reasoning.
 
@@ -92,7 +96,7 @@ Dependencies only point down, and `core/` knows nothing about anything above it.
 - **`engine/`** is the search, and it runs inside a Web Worker.
 - **`scene/`** is everything Three.js: the stage (renderer, camera, lights), the board and piece models, and `BoardView`, which turns "this move happened" into animations. It knows nothing about the rules.
 - **`ai/`** connects the engine to the screen: a typed client for the worker, `AiPlayer` (asks for a move and shows the thinking at a readable pace), the narrator that writes the log lines, and the visualizer that draws the arrows and ghosts.
-- **`ui/`** is the DOM: the home page and the HUD (sidebar, clocks, AI log, piece trays). Styles live in plain CSS files in `styles/`.
+- **`ui/`** is the DOM: the home page and the HUD (menu bar, match window, clocks, engine log, piece trays, dialogs). Styles live in plain CSS files in `styles/`.
 - **`game/`** holds `GameController`, the one place that knows about both the rules and the pictures. It decides what happens when: you tapped a piece, here are its moves, you picked a square, play it in the rules, animate it, switch the clock, hand the engine its turn.
 
 Splitting it up this way is as much about testing as tidiness. The rules and the search can be tested in milliseconds without a browser.
@@ -145,7 +149,7 @@ What's in it:
 
 **Game rules** live in `core/` and are checked with perft, which is the standard test for move generators. It counts every position reachable to a given depth and compares the total against known-good numbers, so if castling, en passant, promotion or pins are even slightly wrong, the count is off. Rooke matches the published numbers for the starting position and four notoriously tricky test positions, and there are also tests for check, stalemate, draws, notation, the clock, the hashing, the evaluation and the search (it has to find mates, take a hanging queen and not stalemate when winning).
 
-**The home page** is HTML and CSS with a dotted grid background, thin guide lines, bracketed corners on the tagline and rectangular buttons with a gold sweep on hover. The big rook is an isometric rook built from voxels and drawn as SVG polygons: I list the cubes layer by layer, sort them back to front, and draw three shaded faces per cube to fake the lighting. Each cube drops in with a staggered GSAP tween and lifts when hovered. The in-game HUD shares that look so going from the home page into a game doesn't feel like switching apps.
+**The look** is a 1-bit desktop: paper, ink and one slate grey, with dither, hatch and halftone patterns wherever another app would use a colour, and no accent colour at all. The design tokens and the shared window, button and alert styles live in `styles/tokens.css`. **The home page** is set like a printed poster: paper grain, a halftone dot field, *Rooke* in a big italic Didone, and a dictionary entry in the corner. The logo is a pixel knight whose mane breaks up into loose pixels. The big rook is an isometric rook built from voxels and drawn as SVG polygons: I list the cubes layer by layer, sort them back to front, and draw three faces per cube (paper, a dither pattern and ink) to fake the lighting. Each cube drops in with a staggered GSAP tween and lifts when hovered. In the game, the pieces use three-band toon shading with inverted-hull outlines, the dark squares are hatched, and the HUD is a set of old-desktop windows under a menu bar.
 
 **Tooling.** Vite for the dev server and bundling (the worker is imported with `new Worker(new URL(...))` so Vite bundles it automatically, and Three.js gets its own chunk), TypeScript throughout in strict mode, Vitest for the tests, GitHub Actions running the typecheck, tests and build on every push, and a tiny Express server for serving the built files in production.
 
@@ -164,7 +168,7 @@ What's in it:
 | Tests | Vitest |
 | CI | GitHub Actions |
 | Production server | Express |
-| Fonts | Space Mono and Inter (Google Fonts) |
+| Fonts | Bodoni Moda, Silkscreen and VT323 (Google Fonts) |
 
 ---
 
@@ -177,13 +181,13 @@ What's in it:
 │   ├── config.ts           # Tunables: clock, engine depth, pacing, links
 │   ├── core/               # Pure chess: Position, hashing, move generation, Game, notation
 │   ├── engine/             # Search, evaluation and transposition table, runs in a Web Worker
-│   ├── scene/              # Three.js: stage, board, pieces, BoardView
+│   ├── scene/              # Three.js: stage, board, pieces, BoardView, dither pass
 │   ├── ai/                 # Worker client, AiPlayer, narrator, visualizer
 │   ├── game/               # GameController, chess clock, tap input
-│   ├── ui/                 # Home page and HUD components
-│   └── styles/             # base.css, landing.css, hud.css
+│   ├── ui/                 # Home page, HUD, menu bar, alerts, pixel sprites
+│   └── styles/             # tokens.css, base.css, landing.css, hud.css
 ├── docs/                   # The diagrams used in this README
-├── public/                 # Logo
+├── public/                 # Logo and favicon
 ├── .github/workflows/      # CI
 ├── index.html              # App shell and font links
 ├── server.cjs              # Express server for the production build
