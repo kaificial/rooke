@@ -9,12 +9,16 @@ import type { Menu } from './menuBar'
 import { Sidebar } from './sidebar'
 import type { SidebarEvents } from './sidebar'
 
-export type HudEvents = SidebarEvents
+export interface HudEvents extends SidebarEvents {
+  onToggleDither(): void
+}
 
 interface HudOptions {
   clockSeconds: number
   /** Only the AI mode has thoughts to hide. */
   showThoughtsToggle: boolean
+  /** Whether the 1-bit dither look starts out on. */
+  dither: boolean
 }
 
 /** Everything drawn over the 3D scene while a game is on. */
@@ -52,6 +56,10 @@ export class Hud {
     this.menuBar.updateItem('thoughts', { checked: shown })
   }
 
+  setDither(on: boolean): void {
+    this.menuBar.updateItem('dither', { checked: on })
+  }
+
   /** Puts up a notice the player has to dismiss, e.g. how the game ended. */
   announce(message: string): Promise<void> {
     return showAlert({ title: 'Game over', message, buttons: [{ label: 'OK', value: undefined, isDefault: true }], cancelValue: undefined })
@@ -63,6 +71,7 @@ function buildMenus(events: HudEvents, options: HudOptions): Menu[] {
   if (options.showThoughtsToggle) {
     view.items.push({ id: 'thoughts', label: 'AI Thoughts', checked: true, action: events.onToggleThoughts })
   }
+  view.items.push({ id: 'dither', label: '1-Bit Dither', checked: options.dither, action: events.onToggleDither })
 
   const menus: Menu[] = [
     {
@@ -73,7 +82,7 @@ function buildMenus(events: HudEvents, options: HudOptions): Menu[] {
       ],
     },
   ]
-  if (view.items.length > 0) menus.push(view)
+  menus.push(view)
   menus.push({
     label: 'Engine',
     items: [

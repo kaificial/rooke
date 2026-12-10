@@ -19,8 +19,12 @@ export function launchGame(mode: GameMode, stage: Stage, board: BoardView): void
       onStart: () => controller?.start(),
       onExit: () => window.location.reload(),
       onToggleThoughts: () => controller?.toggleThoughts(),
+      onToggleDither: () => {
+        stage.setDither(!stage.dither)
+        hud.setDither(stage.dither)
+      },
     },
-    { clockSeconds: CONFIG.clock.seconds, showThoughtsToggle: vsAi },
+    { clockSeconds: CONFIG.clock.seconds, showThoughtsToggle: vsAi, dither: stage.dither },
   )
   hud.mount()
 

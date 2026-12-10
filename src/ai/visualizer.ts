@@ -3,6 +3,7 @@ import type { Move } from '../core'
 import { BOARD_TOP, squareToWorld } from '../scene/coords'
 import type { BoardView } from '../scene/boardView'
 import { INK, PAPER } from '../scene/palette'
+import { markOverlay } from '../scene/stage'
 import type { Stage } from '../scene/stage'
 
 const ARROW_Y = BOARD_TOP + 0.1
@@ -99,6 +100,7 @@ export class AiVisualizer {
 
     arrow.position.copy(start)
     arrow.lookAt(end)
+    markOverlay(arrow)
     this.arrows.add(arrow)
   }
 
@@ -115,6 +117,7 @@ export class AiVisualizer {
         if (child.userData.outline) child.visible = false
         else child.material = this.ghostMaterial
       })
+      markOverlay(model)
       this.ghosts.add(model)
     }
 
@@ -126,6 +129,7 @@ export class AiVisualizer {
         new THREE.LineDashedMaterial({ color: INK, dashSize: 0.12, gapSize: 0.08, transparent: true, opacity: 0.6 }),
       )
       line.computeLineDistances()
+      markOverlay(line)
       this.ghosts.add(line)
     }
   }

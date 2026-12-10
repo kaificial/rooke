@@ -8,6 +8,7 @@ import { BOARD_TOP, squareToWorld } from './coords'
 import { createMaterials } from './materials'
 import type { Materials } from './materials'
 import { createPieceMesh } from './pieceMeshes'
+import { markOverlay } from './stage'
 import type { Stage } from './stage'
 
 interface PieceView {
@@ -40,6 +41,7 @@ export class BoardView {
 
   constructor(stage: Stage) {
     this.stage = stage
+    this.raycaster.layers.enableAll() // the move markers live on the overlay layer
     this.materials = createMaterials()
     stage.scene.add(createBoard(this.materials))
     const markerMaterial = (kind: 'move' | 'capture') =>
@@ -89,6 +91,7 @@ export class BoardView {
       marker.rotation.x = -Math.PI / 2
       marker.position.copy(squareToWorld(square, BOARD_TOP + 0.12))
       marker.userData.square = square
+      markOverlay(marker)
       this.stage.scene.add(marker)
       this.targetMarkers.push(marker)
     }
