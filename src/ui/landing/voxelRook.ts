@@ -10,11 +10,30 @@ const CUBE_WIDTH = 22
 const CUBE_HEIGHT = 12
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
-// Three face shades per state give each cube its fake lighting.
+const PAPER = '#F2F0EA'
+const INK = '#0B0B0B'
+
+// Three face fills per state give each cube its fake lighting. On a 1-bit
+// screen the in-between tones are dither patterns, defined in `addPatterns`.
 const SHADES = {
-  rest: { top: '#dcb756', left: '#b48d3c', right: '#856322' },
-  hover: { top: '#f6d173', left: '#d2a64b', right: '#a47e33' },
+  rest: { top: PAPER, left: 'url(#rook-dither-50)', right: INK },
+  hover: { top: PAPER, left: 'url(#rook-dither-25)', right: 'url(#rook-dither-50)' },
 } as const
+
+/** Defines the 25% and 50% dither patterns the cube faces are filled with. */
+function addPatterns(svg: SVGElement): void {
+  const defs = document.createElementNS(SVG_NS, 'defs')
+  defs.innerHTML = `
+    <pattern id="rook-dither-50" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="4" fill="${PAPER}"/>
+      <rect width="2" height="2" fill="${INK}"/><rect x="2" y="2" width="2" height="2" fill="${INK}"/>
+    </pattern>
+    <pattern id="rook-dither-25" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="4" fill="${PAPER}"/>
+      <rect width="2" height="2" fill="${INK}"/>
+    </pattern>`
+  svg.appendChild(defs)
+}
 
 /** A 5x5 slab with its four corners cut off. */
 function roundedSlab(z: number): Voxel[] {
@@ -61,9 +80,17 @@ function polygon(points: string, fill: string): SVGPolygonElement {
   const face = document.createElementNS(SVG_NS, 'polygon')
   face.setAttribute('points', points)
   face.setAttribute('fill', fill)
-  face.setAttribute('stroke', 'rgba(0, 0, 0, 0.25)')
-  face.setAttribute('stroke-width', '1')
+  face.setAttribute('stroke', INK)
+  face.setAttribute('stroke-width', '1.5')
+  face.setAttribute('stroke-linejoin', 'miter')
   return face
+}
+
+/** Pattern fills can't be tweened, so the shade swaps in one step, which suits a 1-bit look anyway. */
+function setShade(top: SVGElement, left: SVGElement, right: SVGElement, state: keyof typeof SHADES): void {
+  top.setAttribute('fill', SHADES[state].top)
+  left.setAttribute('fill', SHADES[state].left)
+  right.setAttribute('fill', SHADES[state].right)
 }
 
 /**
@@ -73,6 +100,7 @@ function polygon(points: string, fill: string): SVGPolygonElement {
 export function mountVoxelRook(svg: SVGElement): void {
   const W = CUBE_WIDTH
   const H = CUBE_HEIGHT
+  addPatterns(svg)
 
   rookVoxels().forEach((voxel, index) => {
     const cx = (voxel.x - voxel.y) * W
@@ -92,15 +120,11 @@ export function mountVoxelRook(svg: SVGElement): void {
 
     cube.addEventListener('mouseenter', () => {
       gsap.to(cube, { y: cy - 12, duration: 0.3, ease: 'power2.out' })
-      gsap.to(top, { fill: SHADES.hover.top, duration: 0.3 })
-      gsap.to(left, { fill: SHADES.hover.left, duration: 0.3 })
-      gsap.to(right, { fill: SHADES.hover.right, duration: 0.3 })
+      setShade(top, left, right, 'hover')
     })
     cube.addEventListener('mouseleave', () => {
       gsap.to(cube, { y: cy, duration: 0.6, ease: 'bounce.out' })
-      gsap.to(top, { fill: SHADES.rest.top, duration: 0.5 })
-      gsap.to(left, { fill: SHADES.rest.left, duration: 0.5 })
-      gsap.to(right, { fill: SHADES.rest.right, duration: 0.5 })
+      setShade(top, left, right, 'rest')
     })
   })
 }
