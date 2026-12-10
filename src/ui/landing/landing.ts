@@ -1,119 +1,185 @@
 import { CONFIG } from '../../config'
 import type { GameMode } from '../../game/mode'
-import { showAlert } from '../alert'
 import { fromHtml, query } from '../dom'
-import { makeDraggable } from '../draggable'
-import { MenuBar } from '../menuBar'
 import { LOGO, PIECES, spriteSvg } from '../pixelArt'
-import type { Sprite } from '../pixelArt'
-import { mountVoxelRook } from './voxelRook'
+import { mountDitherRook } from './ditherRook'
+import type { MatrixSize } from './ditherRook'
+import { EngineDemo } from './engineDemo'
 
 const FADE_OUT_MS = 420
 
-/** A page with a folded corner: the icon for links that open a document. */
-const DOCUMENT: Sprite = [
-  '########....',
-  '#......##...',
-  '#......#.#..',
-  '#......####.',
-  '#.........#.',
-  '#.#####...#.',
-  '#.........#.',
-  '#.######..#.',
-  '#.........#.',
-  '#.####....#.',
-  '#.........#.',
-  '###########.',
-]
-
-// A four-point sparkle, like a star cut out of a printed poster.
-const SPARKLE = `
-  <svg class="sparkle" viewBox="-50 -50 100 100" aria-hidden="true">
-    <path d="M0,-50 C4,-10 10,-4 50,0 C10,4 4,10 0,50 C-4,10 -10,4 -50,0 C-10,-4 -4,-10 0,-50 Z" />
-  </svg>`
-
-const icon = (sprite: Sprite, label: string, attrs: string) => `
-  <button type="button" class="desktop-icon" ${attrs}>
-    ${spriteSvg(sprite, { className: 'desktop-icon__art' })}
-    <span class="desktop-icon__label">${label}</span>
-  </button>`
+const signed = (n: number) => `${n < 0 ? '−' : '+'}${Math.abs(n).toFixed(2)}`
+const timeOfDay = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 const MARKUP = `
-  <div id="landing-page" class="desktop">
-    <main class="desktop__windows">
-      <section class="window desktop-window welcome" aria-labelledby="welcome-title">
-        <div class="window__title"><span>Welcome to Rooke</span></div>
-        <div class="window__body welcome__body">
-          <div class="tagline">3D chess engine &middot; see the AI think</div>
-          <h1 id="welcome-title">Rooke${SPARKLE}</h1>
-          <p class="definition">
-            <em>rooke</em> (n) a chess engine that shows its work. Every move it
-            weighs is drawn on the board, the line it is calculating is traced
-            in wireframe, and a running log says what it thinks of each idea.
+  <div id="landing-page">
+    <div class="grid-overlay" aria-hidden="true"><div class="grid-overlay__cols">${'<span></span>'.repeat(12)}</div></div>
+
+    <header class="lp-header">
+      <a class="lp-brand" href="#lp-top" aria-label="Rooke, back to top">
+        ${spriteSvg(LOGO, { className: 'logo-mark' })}
+        <span class="lp-brand__name">Rooke</span>
+      </a>
+      <nav class="lp-nav" aria-label="Site">
+        <a href="#lp-engine">Engine</a>
+        <a href="${CONFIG.links.github}#readme" target="_blank" rel="noopener">Read me ↗</a>
+        <a href="${CONFIG.links.github}" target="_blank" rel="noopener">GitHub ↗</a>
+        <a href="${CONFIG.links.portfolio}" target="_blank" rel="noopener">Portfolio ↗</a>
+      </nav>
+      <div class="lp-header__time" data-ref="time"></div>
+    </header>
+
+    <main>
+      <section class="lp-hero" id="lp-top">
+        <div class="lp-hero__copy">
+          <p class="eyebrow"><span>Rooke</span><span>3D chess engine</span><span>v2</span></p>
+          <h1>A chess engine that <em>shows its work.</em></h1>
+          <p class="lede">
+            Every move it weighs is drawn on the board, the line it is calculating
+            is traced in wireframe, and a running log says what it thinks of each idea.
           </p>
-          <div class="actions">
-            <button data-mode="ai" class="btn btn--default">Versus AI</button>
-            <button data-mode="sandbox" class="btn">Sandbox Game</button>
+
+          <div class="modes" role="group" aria-label="Choose a mode">
+            <button class="mode" data-mode="ai">
+              <span class="mode__index">01</span>
+              <span class="mode__title">Versus AI</span>
+              <span class="mode__desc">You play white. The engine thinks out loud.</span>
+              ${spriteSvg(PIECES.n, { className: 'mode__art' })}
+              <kbd class="mode__key">A</kbd>
+            </button>
+            <button class="mode" data-mode="sandbox">
+              <span class="mode__index">02</span>
+              <span class="mode__title">Sandbox</span>
+              <span class="mode__desc">Move both sides yourself. No engine.</span>
+              ${spriteSvg(PIECES.p, { className: 'mode__art' })}
+              <kbd class="mode__key">S</kbd>
+            </button>
+          </div>
+          <p class="hint">Press <kbd>A</kbd> or <kbd>S</kbd> to start · <kbd>G</kbd> shows the grid</p>
+        </div>
+
+        <figure class="fig fig--rook">
+          <figcaption class="fig__head"><span>Fig. 01</span><span>Rook, lathe-shaded, ordered dither</span></figcaption>
+          <div class="fig__frame">
+            <i class="tick tick--tl"></i><i class="tick tick--tr"></i><i class="tick tick--bl"></i><i class="tick tick--br"></i>
+            <canvas data-ref="rook" role="img" aria-label="A rook drawn in dithered pixels, lit from where your pointer is"></canvas>
+            <span class="fig__readout" data-ref="light" aria-hidden="true"></span>
+          </div>
+          <div class="fig__controls">
+            <div class="segmented" role="group" aria-label="Dither matrix">
+              <button data-matrix="2" aria-pressed="false">2×2</button>
+              <button data-matrix="4" aria-pressed="true">4×4</button>
+              <button data-matrix="8" aria-pressed="false">8×8</button>
+            </div>
+            <span class="fig__note">Bayer matrix · move the pointer to light it</span>
+          </div>
+        </figure>
+      </section>
+
+      <section class="lp-engine" id="lp-engine" aria-labelledby="lp-engine-title">
+        <div class="section-head">
+          <span class="section-head__index">02</span>
+          <h2 id="lp-engine-title">Watch it think</h2>
+          <p>The real engine, running in a worker in your browser, playing itself. Same search, same narration as the game.</p>
+        </div>
+
+        <div class="demo" data-ref="demo">
+          <figure class="fig fig--board">
+            <figcaption class="fig__head"><span>Fig. 02</span><span>Self-play, live</span><span class="fig__eval" data-ref="eval-text">+0.00</span></figcaption>
+            <div class="fig__frame demo__stage">
+              <i class="tick tick--tl"></i><i class="tick tick--tr"></i><i class="tick tick--bl"></i><i class="tick tick--br"></i>
+              <svg class="demo-eval" viewBox="0 0 4 96" preserveAspectRatio="none" aria-hidden="true" shape-rendering="crispEdges">
+                <rect width="4" height="96" fill="#0B0B0B"/>
+                <rect data-ref="eval-fill" width="4" y="48" height="48" fill="#F2F0EA"/>
+                <rect data-ref="eval-band" width="4" y="45" height="3" fill="url(#demo-dither)"/>
+              </svg>
+              <svg class="demo-board" data-ref="board" viewBox="0 0 101 102" role="img" aria-label="The engine playing itself" shape-rendering="crispEdges"></svg>
+            </div>
+            <div class="fig__controls">
+              <div class="segmented">
+                <button data-ref="play" aria-pressed="false">Pause</button>
+                <button data-ref="restart">Restart</button>
+              </div>
+              <div class="segmented" role="group" aria-label="Thinking time">
+                <span class="segmented__label">Think</span>
+                <button data-think="300" aria-pressed="false">0.3s</button>
+                <button data-think="700" aria-pressed="true">0.7s</button>
+                <button data-think="1500" aria-pressed="false">1.5s</button>
+              </div>
+            </div>
+          </figure>
+
+          <div class="demo__side">
+            <div class="demo__status" data-ref="status"></div>
+            <ol class="demo-log" data-ref="log"></ol>
+            <dl class="legend">
+              <div>
+                <dt><svg viewBox="0 0 40 6" aria-hidden="true"><line x1="1" y1="3" x2="39" y2="3" stroke="#0B0B0B" stroke-width="1.5" stroke-dasharray="4 3"/></svg></dt>
+                <dd>Still weighing it. Changes as the search goes deeper.</dd>
+              </div>
+              <div>
+                <dt><svg viewBox="0 0 40 6" aria-hidden="true"><line x1="1" y1="3" x2="39" y2="3" stroke="#0B0B0B" stroke-width="3"/></svg></dt>
+                <dd>Decided. Played a moment later.</dd>
+              </div>
+              <div>
+                <dt><span class="legend__glyphs">▲ ▼</span></dt>
+                <dd>Good or bad for the side moving.</dd>
+              </div>
+              <div>
+                <dt><span class="legend__bar"></span></dt>
+                <dd>Evaluation. Paper rises as white gets better.</dd>
+              </div>
+            </dl>
           </div>
         </div>
       </section>
 
-      <section class="window desktop-window rook-window" aria-label="Rook">
-        <div class="window__title"><span>Rook.3d</span></div>
-        <div class="rook-window__body">
-          <svg data-ref="rook" id="svg-rook-canvas" viewBox="-200 -250 400 500" aria-hidden="true"></svg>
-        </div>
-        <div class="window__status">Hover the cubes</div>
-      </section>
-
-      <section class="window desktop-window built-window" aria-label="Built with">
-        <div class="window__title"><span>Built with</span></div>
-        <div class="built-window__body">
-          <span class="tech-badge">TypeScript</span>
-          <span class="tech-badge">Three.js</span>
-          <span class="tech-badge">Vite</span>
-          <span class="tech-badge">GSAP</span>
-        </div>
-      </section>
+      <footer class="lp-footer">
+        <span>${spriteSvg(LOGO, { className: 'logo-mark' })} Rooke · ${new Date().getFullYear()}</span>
+        <span class="lp-footer__stack">TypeScript · Three.js · Vite · GSAP</span>
+        <button class="lp-footer__grid" data-ref="grid-toggle" aria-pressed="false">Grid <kbd>G</kbd></button>
+      </footer>
     </main>
-
-    <nav class="desktop-icons" aria-label="Shortcuts">
-      ${icon(PIECES.n, 'Versus AI', 'data-mode="ai"')}
-      ${icon(PIECES.p, 'Sandbox', 'data-mode="sandbox"')}
-      ${icon(DOCUMENT, 'Read Me', `data-href="${CONFIG.links.github}#readme"`)}
-      ${icon(DOCUMENT, 'GitHub', `data-href="${CONFIG.links.github}"`)}
-      ${icon(DOCUMENT, 'Portfolio', `data-href="${CONFIG.links.portfolio}"`)}
-    </nav>
   </div>
 `
 
-function showAbout(): void {
-  void showAlert({
-    title: 'About Rooke',
-    icon: LOGO,
-    message: 'A 3D chess engine that shows its work. Source on GitHub.',
-    buttons: [
-      { label: 'GitHub', value: 'github' as const },
-      { label: 'OK', value: 'ok' as const, isDefault: true },
-    ],
-    cancelValue: 'ok' as const,
-  }).then((choice) => {
-    if (choice === 'github') window.open(CONFIG.links.github, '_blank', 'noopener')
-  })
-}
-
-const openLink = (href: string) => window.open(href, '_blank', 'noopener')
-
-/** The time of day for the menu bar, e.g. "4:07 PM". */
-const timeOfDay = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-
 /**
- * Shows the home page: an old-style desktop with a menu bar, a welcome window,
- * the voxel rook in a window of its own, and shortcut icons. When the player
- * picks a mode it fades away, removes itself and calls `onSelect`.
+ * Shows the home page and calls `onSelect` with the mode the player picks.
+ * Everything it starts (the rook's light, the engine demo and its worker, the
+ * clock, the key bindings) is stopped and removed when it leaves.
  */
 export function showLanding(onSelect: (mode: GameMode) => void): void {
   const page = fromHtml(MARKUP)
+  document.body.appendChild(page)
+
+  // Fig. 01: the dithered rook and its controls.
+  const rook = mountDitherRook(query<HTMLCanvasElement>(page, '[data-ref="rook"]'))
+  const lightReadout = query(page, '[data-ref="light"]')
+  rook.onLight(({ x, y }) => (lightReadout.textContent = `Light ${signed(x)} ${signed(y)}`))
+  page.querySelectorAll<HTMLButtonElement>('[data-matrix]').forEach((button) => {
+    button.addEventListener('click', () => {
+      rook.setMatrix(Number(button.dataset.matrix) as MatrixSize)
+      page.querySelectorAll('[data-matrix]').forEach((b) => b.setAttribute('aria-pressed', String(b === button)))
+    })
+  })
+
+  // Fig. 02: the engine playing itself.
+  const demo = new EngineDemo(query(page, '[data-ref="demo"]'))
+
+  // The clock in the header.
+  const time = query(page, '[data-ref="time"]')
+  const showTime = () => (time.textContent = timeOfDay())
+  showTime()
+  const clockTimer = window.setInterval(showTime, 15_000)
+
+  // The layout grid, toggled with G or the footer button.
+  const gridToggle = query<HTMLButtonElement>(page, '[data-ref="grid-toggle"]')
+  const toggleGrid = () => {
+    page.style.setProperty('--scrollbar', `${page.offsetWidth - page.clientWidth}px`)
+    const on = page.classList.toggle('show-grid')
+    gridToggle.setAttribute('aria-pressed', String(on))
+  }
+  gridToggle.addEventListener('click', toggleGrid)
 
   let chosen = false
   const choose = (mode: GameMode) => {
@@ -121,49 +187,25 @@ export function showLanding(onSelect: (mode: GameMode) => void): void {
     chosen = true
     page.classList.add('is-leaving')
     window.setTimeout(() => {
+      rook.dispose()
+      demo.dispose()
       window.clearInterval(clockTimer)
-      menuBar.destroy()
+      document.removeEventListener('keydown', onKey)
       page.remove()
       onSelect(mode)
     }, FADE_OUT_MS)
   }
 
-  const menuBar = new MenuBar([
-    { label: 'Rooke', items: [{ id: 'about', label: 'About Rooke…', action: showAbout }] },
-    {
-      label: 'Game',
-      items: [
-        { id: 'ai', label: 'Versus AI', action: () => choose('ai') },
-        { id: 'sandbox', label: 'Sandbox', action: () => choose('sandbox') },
-      ],
-    },
-    {
-      label: 'Links',
-      items: [
-        { id: 'readme', label: 'Read Me', action: () => openLink(`${CONFIG.links.github}#readme`) },
-        { id: 'github', label: 'GitHub', action: () => openLink(CONFIG.links.github) },
-        { id: 'portfolio', label: 'Portfolio', action: () => openLink(CONFIG.links.portfolio) },
-      ],
-    },
-  ])
-  const clock = document.createElement('div')
-  clock.className = 'menu-bar__time'
-  clock.textContent = timeOfDay()
-  menuBar.statusSlot.appendChild(clock)
-  const clockTimer = window.setInterval(() => (clock.textContent = timeOfDay()), 15_000)
-
-  menuBar.mount(page)
-  document.body.appendChild(page)
-  mountVoxelRook(query(page, '[data-ref="rook"]'))
-
-  page.querySelectorAll<HTMLElement>('.desktop-window').forEach((win) => {
-    makeDraggable(win, query(win, '.window__title'))
-  })
-
   page.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => {
     button.addEventListener('click', () => choose(button.dataset.mode as GameMode))
   })
-  page.querySelectorAll<HTMLButtonElement>('[data-href]').forEach((button) => {
-    button.addEventListener('click', () => openLink(button.dataset.href!))
-  })
+
+  const onKey = (event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+    const key = event.key.toLowerCase()
+    if (key === 'a') choose('ai')
+    else if (key === 's') choose('sandbox')
+    else if (key === 'g') toggleGrid()
+  }
+  document.addEventListener('keydown', onKey)
 }

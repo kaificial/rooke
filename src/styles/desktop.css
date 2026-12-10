@@ -1,13 +1,6 @@
 /*
- * Pieces shared by the home page and the game screen: the desktop the windows
- * sit on and the menu bar across the top.
+ * The menu bar across the top of the game screen, in the old desktop style.
  */
-
-/* The desktop: slate with a sparse paper dither, like an old 1-bit screen's grey. */
-.desktop {
-  background-color: var(--slate);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23F2F0EA'/%3E%3C/svg%3E");
-}
 
 /* ---- Menu bar ---- */
 .menu-bar {

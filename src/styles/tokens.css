@@ -14,6 +14,8 @@
 
   /* 2x2 checkerboard: the classic 50% grey of a 1-bit screen. */
   --dither-50: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%230B0B0B'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%230B0B0B'/%3E%3C/svg%3E");
+  /* 75%: ink with one paper dot in four. */
+  --dither-75: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='2' height='2' fill='%230B0B0B'/%3E%3Crect width='1' height='1' fill='%23F2F0EA'/%3E%3C/svg%3E");
   /* Sparse 25% dither for lighter fills. */
   --dither-25: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%230B0B0B'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%230B0B0B'/%3E%3C/svg%3E");
   --hatch: repeating-linear-gradient(45deg, var(--ink) 0 1px, transparent 1px 4px);

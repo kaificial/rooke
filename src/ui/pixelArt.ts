@@ -137,12 +137,8 @@ export const NOTICE: Sprite = [
   '############',
 ]
 
-/**
- * SVG markup for a sprite. Ink cells become merged horizontal runs filled with
- * `currentColor`, so the sprite takes the text colour of wherever it sits.
- */
-export function spriteSvg(sprite: Sprite, options: { className?: string; label?: string } = {}): string {
-  const size = sprite[0].length
+/** The sprite's ink cells as SVG `<rect>`s on its own grid (one unit per pixel), merged into horizontal runs. */
+export function spriteRects(sprite: Sprite): string {
   const rects: string[] = []
   sprite.forEach((row, y) => {
     let x = 0
@@ -157,7 +153,15 @@ export function spriteSvg(sprite: Sprite, options: { className?: string; label?:
       x += width
     }
   })
+  return rects.join('')
+}
+
+/**
+ * SVG markup for a sprite, filled with `currentColor` so it takes the text
+ * colour of wherever it sits.
+ */
+export function spriteSvg(sprite: Sprite, options: { className?: string; label?: string } = {}): string {
   const a11y = options.label ? `role="img" aria-label="${options.label}"` : 'aria-hidden="true"'
   const className = options.className ? ` class="${options.className}"` : ''
-  return `<svg${className} viewBox="0 0 ${size} ${sprite.length}" fill="currentColor" shape-rendering="crispEdges" ${a11y}>${rects.join('')}</svg>`
+  return `<svg${className} viewBox="0 0 ${sprite[0].length} ${sprite.length}" fill="currentColor" shape-rendering="crispEdges" ${a11y}>${spriteRects(sprite)}</svg>`
 }
