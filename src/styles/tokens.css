@@ -1,0 +1,163 @@
+/*
+ * Rooke's design tokens and shared building blocks.
+ *
+ * The look is a 1-bit desktop: paper and ink, one slate grey for the desk the
+ * board sits on, and patterns (dither, hatch, halftone) wherever another app
+ * would reach for a colour. There is deliberately no accent colour; state is
+ * shown by inverting, by weight, or by pattern.
+ */
+:root {
+  --paper: #F2F0EA;
+  --ink: #0B0B0B;
+  --slate: #8A8E95;
+  --slate-dark: #3E434B;
+
+  /* 2x2 checkerboard: the classic 50% grey of a 1-bit screen. */
+  --dither-50: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%230B0B0B'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%230B0B0B'/%3E%3C/svg%3E");
+  /* Sparse 25% dither for lighter fills. */
+  --dither-25: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%230B0B0B'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%230B0B0B'/%3E%3C/svg%3E");
+  --hatch: repeating-linear-gradient(45deg, var(--ink) 0 1px, transparent 1px 4px);
+  --halftone: radial-gradient(circle, var(--ink) 1.2px, transparent 1.6px);
+  /* Title-bar pinstripes. */
+  --stripes: repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 3px);
+
+  --font-display: 'Bodoni Moda', 'Didot', Georgia, serif;
+  --font-ui: 'Silkscreen', 'Courier New', monospace;
+  --font-data: 'VT323', 'Courier New', monospace;
+
+  --shadow-hard: 2px 2px 0 var(--ink);
+  --menu-height: 26px;
+}
+
+/* ---- Window: a 1px box with a pinstriped title bar and a close box ---- */
+.window {
+  position: relative;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  box-shadow: var(--shadow-hard);
+  border-radius: 0;
+}
+.window__title {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px solid var(--ink);
+  background: var(--stripes);
+  background-clip: content-box;
+  padding: 3px 4px;
+  box-sizing: border-box;
+}
+.window__title span {
+  background: var(--paper);
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.window__close {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 0 0 0 2px var(--paper); /* clears the stripes around the box */
+  padding: 0;
+  cursor: pointer;
+}
+.window__close:hover, .window__close:focus-visible { background: var(--ink); }
+.window__body { padding: 12px; }
+
+/* ---- Buttons: rounded rect, inverts on hover; the default one wears a second ring ---- */
+.btn {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.btn:hover, .btn:active, .btn[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.btn--default {
+  border-width: 2px;
+  border-radius: 8px;
+  /* the outer ring, with a paper gap between it and the button */
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink);
+  margin: 4px;
+}
+.btn:disabled, .btn[aria-disabled='true'] {
+  color: var(--slate);
+  border-color: var(--slate);
+  background: var(--paper);
+  cursor: default;
+}
+.btn--default:disabled { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--slate); }
+
+/* ---- Alert: a modal window with an icon, a message and buttons ---- */
+.alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  background: var(--dither-25);
+}
+.alert {
+  width: min(420px, calc(100vw - 32px));
+  border-width: 2px;
+  box-shadow: 0 0 0 1px var(--paper), 0 0 0 2px var(--ink), 4px 4px 0 2px var(--ink);
+}
+.alert__body {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 16px;
+  align-items: center;
+  padding: 20px 20px 8px;
+}
+.alert__icon { width: 40px; height: 40px; color: var(--ink); }
+.alert__message {
+  font-family: var(--font-data);
+  font-size: 22px;
+  line-height: 1.1;
+}
+.alert__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 8px 16px 16px;
+}
+
+/* ---- Focus: always a visible ink ring ---- */
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.btn__icon {
+  width: 14px;
+  height: 14px;
+  vertical-align: -3px;
+  margin-right: 6px;
+}

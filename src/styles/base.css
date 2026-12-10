@@ -1,16 +1,14 @@
 :root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  font-family: var(--font-ui);
   line-height: 1.5;
   font-weight: 400;
 
-  color-scheme: light dark;
-  color: rgba(255, 255, 255, 0.87);
-  background-color: #1a1a1a;
+  color-scheme: light;
+  color: var(--ink);
+  background-color: var(--slate);
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
@@ -30,4 +28,11 @@ body {
 canvas {
   display: block;
   touch-action: none;
+}
+
+/* The pixel-art logo is drawn on a 24px grid: keep its edges hard at any size. */
+.logo-mark {
+  display: block;
+  shape-rendering: crispEdges;
+  image-rendering: pixelated;
 }
