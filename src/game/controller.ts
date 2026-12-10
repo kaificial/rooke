@@ -76,7 +76,7 @@ export class GameController {
   start(): void {
     if (this.started) return
     this.started = true
-    this.hud.sidebar.markStarted()
+    this.hud.markStarted()
     this.hud.sidebar.setStatus(this.statusText())
     this.clock.start(this.game.turn)
     this.hud.clocks.setActive(this.game.turn)
@@ -88,7 +88,7 @@ export class GameController {
 
   toggleThoughts(): void {
     this.thoughtsShown = !this.thoughtsShown
-    this.hud.sidebar.setThoughtsShown(this.thoughtsShown)
+    this.hud.setThoughtsShown(this.thoughtsShown)
     this.hud.log.setEnabled(this.thoughtsShown)
     this.visualizer?.setVisible(this.thoughtsShown)
   }
@@ -196,6 +196,7 @@ export class GameController {
     this.visualizer?.clear()
     this.hud.clocks.setActive(null)
     this.hud.sidebar.setStatus(describeOutcome(outcome))
+    void this.hud.announce(describeOutcome(outcome))
   }
 
   private statusText(): string {

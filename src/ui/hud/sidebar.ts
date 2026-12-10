@@ -1,5 +1,7 @@
 import type { Color, PlayedMove, PromotionType } from '../../core'
+import { showAlert } from '../alert'
 import { fromHtml, query } from '../dom'
+import { PIECES } from '../pixelArt'
 
 export interface SidebarEvents {
   onStart(): void
@@ -14,23 +16,22 @@ const PROMOTION_CHOICES: { type: PromotionType; label: string }[] = [
   { type: 'n', label: 'Knight' },
 ]
 
-/** Match panel: start/exit, status line, move list, thought toggle and the promotion picker. */
+/** Match panel: start/exit, status line, move list and the thought toggle. Promotion is asked in a dialog. */
 export class Sidebar {
   readonly element: HTMLElement
   private readonly startButton: HTMLButtonElement
   private readonly thoughtsButton: HTMLButtonElement
   private readonly status: HTMLElement
   private readonly moveList: HTMLElement
-  private readonly promotionPanel: HTMLElement
-  private readonly promotionOptions: HTMLElement
 
   constructor(events: SidebarEvents, options: { showThoughtsToggle: boolean }) {
     this.element = fromHtml(`
-      <div id="ui-sidebar">
-        <h2>Match Details</h2>
+      <aside id="ui-sidebar" class="window" aria-label="Match">
+        <div class="window__title"><span>Match</span></div>
+        <div class="window__body">
         <div class="sidebar-actions">
-          <button data-ref="start" class="game-btn filled">Start</button>
-          <button data-ref="exit" class="game-btn ghost">Exit</button>
+          <button data-ref="start" class="btn btn--default">Start</button>
+          <button data-ref="exit" class="btn">Exit</button>
         </div>
         <div class="status" data-ref="status"></div>
         <div id="move-history">
@@ -40,21 +41,16 @@ export class Sidebar {
           </table>
         </div>
         <div class="sidebar-section" data-ref="thoughts-section">
-          <button data-ref="thoughts" class="game-btn gold">Hide AI Thoughts</button>
+          <button data-ref="thoughts" class="btn" aria-pressed="false">Hide AI Thoughts</button>
         </div>
-        <div data-ref="promotion" class="promotion-panel" hidden>
-          <div class="promotion-title">Pawn Promotion</div>
-          <div class="promotion-options" data-ref="promotion-options"></div>
         </div>
-      </div>
+      </aside>
     `)
 
     this.startButton = query(this.element, '[data-ref="start"]')
     this.thoughtsButton = query(this.element, '[data-ref="thoughts"]')
     this.status = query(this.element, '[data-ref="status"]')
     this.moveList = query(this.element, '[data-ref="moves"]')
-    this.promotionPanel = query(this.element, '[data-ref="promotion"]')
-    this.promotionOptions = query(this.element, '[data-ref="promotion-options"]')
 
     if (!options.showThoughtsToggle) query(this.element, '[data-ref="thoughts-section"]').hidden = true
 
@@ -79,7 +75,7 @@ export class Sidebar {
 
   setThoughtsShown(shown: boolean): void {
     this.thoughtsButton.textContent = shown ? 'Hide AI Thoughts' : 'Show AI Thoughts'
-    this.thoughtsButton.style.opacity = shown ? '1' : '0.6'
+    this.thoughtsButton.setAttribute('aria-pressed', String(!shown))
   }
 
   addMove(played: Pick<PlayedMove, 'san' | 'color' | 'moveNumber'>): void {
@@ -98,22 +94,18 @@ export class Sidebar {
     this.moveList.parentElement?.parentElement?.scrollTo({ top: Number.MAX_SAFE_INTEGER })
   }
 
-  /** Shows the piece picker and resolves with the player's choice. */
-  askPromotion(color: Color): Promise<PromotionType> {
-    return new Promise((resolve) => {
-      this.promotionOptions.replaceChildren()
-      for (const { type, label } of PROMOTION_CHOICES) {
-        const option = document.createElement('div')
-        option.className = 'promotion-btn'
-        option.dataset.color = color
-        option.textContent = label
-        option.addEventListener('click', () => {
-          this.promotionPanel.hidden = true
-          resolve(type)
-        })
-        this.promotionOptions.appendChild(option)
-      }
-      this.promotionPanel.hidden = false
+  /** Asks which piece the pawn becomes, in a dialog, and resolves with the choice. */
+  askPromotion(_color: Color): Promise<PromotionType> {
+    return showAlert({
+      title: 'Pawn promotion',
+      message: 'Your pawn reached the last rank. Promote it to:',
+      icon: PIECES.p,
+      buttons: PROMOTION_CHOICES.map(({ type, label }) => ({
+        label,
+        value: type,
+        icon: PIECES[type],
+        isDefault: type === 'q',
+      })),
     })
   }
 }

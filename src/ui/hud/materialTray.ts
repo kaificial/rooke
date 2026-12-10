@@ -1,17 +1,10 @@
 import type { Color, PieceType, Position } from '../../core'
+import { PIECES, spriteSvg } from '../pixelArt'
 
 const ORDER: readonly PieceType[] = ['k', 'q', 'r', 'b', 'n', 'p']
+const NAMES: Readonly<Record<PieceType, string>> = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' }
 
-const ICONS: Readonly<Record<PieceType, string>> = {
-  k: '♚',
-  q: '♛',
-  r: '♜',
-  b: '♝',
-  n: '♞',
-  p: '♟',
-}
-
-/** The pieces each side still has, shown in the top corners of the screen. */
+/** The pieces each side still has, shown under the menu bar in the top corners. */
 export class MaterialTray {
   private readonly trays: Record<Color, HTMLElement>
 
@@ -30,13 +23,17 @@ export class MaterialTray {
     }
     for (const color of ['w', 'b'] as const) {
       remaining[color].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))
-      this.trays[color].textContent = remaining[color].map((type) => ICONS[type]).join('')
+      this.trays[color].innerHTML = remaining[color].map((type) => spriteSvg(PIECES[type])).join('')
+      const side = color === 'w' ? 'White' : 'Black'
+      this.trays[color].setAttribute('aria-label', `${side} has: ${remaining[color].map((type) => NAMES[type]).join(', ')}`)
     }
   }
 
   private createTray(id: string): HTMLElement {
     const tray = document.createElement('div')
     tray.id = id
+    tray.className = 'material-tray'
+    tray.setAttribute('role', 'img')
     return tray
   }
 }
