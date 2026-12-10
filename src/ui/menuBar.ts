@@ -1,5 +1,5 @@
-import { fromHtml, query } from '../dom'
-import { LOGO, spriteSvg } from '../pixelArt'
+import { fromHtml, query } from './dom'
+import { LOGO, spriteSvg } from './pixelArt'
 
 export interface MenuItem {
   id: string
@@ -22,9 +22,9 @@ interface RenderedMenu {
 }
 
 /**
- * The strip across the top of the game screen, in the old desktop style:
- * the logo, a few pull-down menus on the left, and a slot on the right that
- * the clocks live in.
+ * The strip across the top of the screen, in the old desktop style: the
+ * logo, a few pull-down menus on the left, and a slot on the right for status
+ * (the clocks in a game, the time of day on the home page).
  *
  * Menus open on click, and while one is open, hovering another title switches
  * to it. The keyboard works too: Enter or ↓ opens, ↑ ↓ move, ← → switch
@@ -37,12 +37,15 @@ export class MenuBar {
   private readonly menus: RenderedMenu[] = []
   private readonly itemsById = new Map<string, { button: HTMLButtonElement; spec: MenuItem }>()
   private open: RenderedMenu | null = null
+  private readonly onOutsidePointer = (event: PointerEvent) => {
+    if (this.open && !this.element.contains(event.target as Node)) this.close()
+  }
 
   constructor(menus: Menu[]) {
     this.element = fromHtml(`
-      <header id="menu-bar">
+      <header class="menu-bar">
         <div class="menu-bar__logo">${spriteSvg(LOGO, { className: 'logo-mark', label: 'Rooke' })}</div>
-        <nav class="menu-bar__menus" aria-label="Game menus"></nav>
+        <nav class="menu-bar__menus" aria-label="Menus"></nav>
         <div class="menu-bar__status" data-ref="status"></div>
       </header>
     `)
@@ -50,13 +53,17 @@ export class MenuBar {
     const nav = query(this.element, '.menu-bar__menus')
     menus.forEach((menu, index) => nav.appendChild(this.renderMenu(menu, index)))
 
-    document.addEventListener('pointerdown', (event) => {
-      if (this.open && !this.element.contains(event.target as Node)) this.close()
-    })
+    document.addEventListener('pointerdown', this.onOutsidePointer)
   }
 
   mount(parent: HTMLElement = document.body): void {
     parent.appendChild(this.element)
+  }
+
+  /** Takes the bar off the page and stops listening for clicks elsewhere. */
+  destroy(): void {
+    document.removeEventListener('pointerdown', this.onOutsidePointer)
+    this.element.remove()
   }
 
   /** Changes an item's label, tick or availability after the fact. */

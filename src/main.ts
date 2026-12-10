@@ -1,5 +1,6 @@
 import './styles/tokens.css'
 import './styles/base.css'
+import './styles/desktop.css'
 import './styles/landing.css'
 import './styles/hud.css'
 
