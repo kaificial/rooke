@@ -1,23 +1,21 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
-export const BACKGROUND_COLOR = 0x1c1917
+import { SLATE } from './palette'
 
-/** Everything needed to draw a frame: scene, camera, renderer, controls and shared environment map. */
+/** Everything needed to draw a frame: scene, camera, renderer and controls. */
 export interface Stage {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly renderer: THREE.WebGLRenderer
   readonly controls: OrbitControls
-  readonly envMap: THREE.Texture
   /** Runs every frame before rendering. Returns an unsubscribe function. */
   onFrame(callback: (deltaSeconds: number) => void): () => void
 }
 
 export function createStage(container: HTMLElement): Stage {
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(BACKGROUND_COLOR)
-  scene.fog = new THREE.Fog(BACKGROUND_COLOR, 20, 50)
+  scene.background = new THREE.Color(SLATE)
 
   const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000)
   camera.position.set(10, 10, 10)
@@ -27,7 +25,7 @@ export function createStage(container: HTMLElement): Stage {
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.BasicShadowMap // hard-edged, like a printed shadow
   container.appendChild(renderer.domElement)
 
   const controls = new OrbitControls(camera, renderer.domElement)
@@ -38,9 +36,9 @@ export function createStage(container: HTMLElement): Stage {
   controls.maxDistance = 50
   controls.maxPolarAngle = Math.PI / 2.1 // can't go below the board
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.5))
+  scene.add(new THREE.AmbientLight(0xffffff, 1.1))
 
-  const sun = new THREE.DirectionalLight(0xffffff, 1)
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8)
   sun.position.set(5, 10, 7.5)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
@@ -49,16 +47,6 @@ export function createStage(container: HTMLElement): Stage {
   sun.shadow.camera.top = 10
   sun.shadow.camera.bottom = -10
   scene.add(sun)
-
-  // A tiny lit room, baked once into an environment map so glossy materials
-  // have something to reflect.
-  const roomScene = new THREE.Scene()
-  const roomLight = new THREE.PointLight(0xffffff, 50, 10)
-  roomLight.position.set(2, 2, 2)
-  roomScene.add(roomLight)
-  const pmrem = new THREE.PMREMGenerator(renderer)
-  pmrem.compileEquirectangularShader()
-  const envMap = pmrem.fromScene(roomScene).texture
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
@@ -80,7 +68,6 @@ export function createStage(container: HTMLElement): Stage {
     camera,
     renderer,
     controls,
-    envMap,
     onFrame(callback) {
       callbacks.add(callback)
       return () => callbacks.delete(callback)
