@@ -1,7 +1,9 @@
 import { CONFIG } from '../config'
-import type { Color, Move, Position } from '../core'
+import type { Color, Game, Move } from '../core'
 import type { BestMoveEvent, SearchEvent, ThinkingEvent } from '../engine/protocol'
 import type { AiClient } from './aiClient'
+import { AiCancelled } from './enginePlayer'
+import type { EnginePlayer } from './enginePlayer'
 import { narrate } from './narrator'
 import type { Sentiment } from './narrator'
 import type { AiVisualizer } from './visualizer'
@@ -10,12 +12,7 @@ interface ThoughtLog {
   add(text: string, sentiment: Sentiment): void
 }
 
-export class AiCancelled extends Error {
-  constructor() {
-    super('The engine search was cancelled')
-    this.name = 'AiCancelled'
-  }
-}
+export { AiCancelled }
 
 interface Dependencies {
   client: AiClient
@@ -38,25 +35,23 @@ interface Dependencies {
  * into the latest one, only the newest few are kept, and they play while the
  * engine is still searching, so watching never makes it slower to move.
  */
-export class AiPlayer {
+export class AiPlayer implements EnginePlayer {
+  readonly name = 'Rooke'
+  color: Color
   private readonly deps: Dependencies
   private requestId = 0
   private abort: (() => void) | null = null
 
   constructor(deps: Dependencies) {
     this.deps = deps
+    this.color = deps.color
   }
 
-  get color(): Color {
-    return this.deps.color
-  }
-
-  /**
-   * Resolves with the chosen move (null when there is none) once its thinking has been shown.
-   * `history` is `Game.previousPositionHashes()`, so the engine can see repetitions.
-   */
-  chooseMove(position: Position, history: number[]): Promise<Move | null> {
+  /** Resolves with the chosen move (null when there is none) once its thinking has been shown. */
+  chooseMove(game: Game): Promise<Move | null> {
     this.cancel()
+    const position = game.position
+    const history = game.previousPositionHashes()
     const { client, maxDepth, thinkTimeMs } = this.deps
     const id = ++this.requestId
     const mover = position.turn
@@ -137,7 +132,8 @@ export class AiPlayer {
 
   private present(event: ThinkingEvent | BestMoveEvent, mover: Color): void {
     if (!event.move) return
-    const { visualizer, log, color } = this.deps
+    const { visualizer, log } = this.deps
+    const color = this.color
     const final = event.type === 'bestMove'
 
     if (final) visualizer.showDecision(event.move, event.pv)

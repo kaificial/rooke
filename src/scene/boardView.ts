@@ -8,6 +8,7 @@ import { BOARD_TOP, squareToWorld } from './coords'
 import { createMaterials } from './materials'
 import type { Materials } from './materials'
 import { createPieceMesh } from './pieceMeshes'
+import { markOverlay } from './stage'
 import type { Stage } from './stage'
 
 interface PieceView {
@@ -35,19 +36,17 @@ export class BoardView {
   private readonly raycaster = new THREE.Raycaster()
   private readonly targetMarkers: THREE.Mesh[] = []
   private readonly markerGeometry = new THREE.PlaneGeometry(0.8, 0.8)
-  private readonly markerMaterial: THREE.MeshBasicMaterial
+  private readonly markerMaterials: Record<'move' | 'capture', THREE.MeshBasicMaterial>
   private lifted: PieceView | null = null
 
   constructor(stage: Stage) {
     this.stage = stage
-    this.materials = createMaterials(stage.envMap)
+    this.raycaster.layers.enableAll() // the move markers live on the overlay layer
+    this.materials = createMaterials()
     stage.scene.add(createBoard(this.materials))
-    this.markerMaterial = new THREE.MeshBasicMaterial({
-      map: createGlowTexture(),
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
+    const markerMaterial = (kind: 'move' | 'capture') =>
+      new THREE.MeshBasicMaterial({ map: createMarkerTexture(kind), transparent: true, depthWrite: false })
+    this.markerMaterials = { move: markerMaterial('move'), capture: markerMaterial('capture') }
   }
 
   /** Clears the board and places a piece for everything in `position`. */
@@ -87,10 +86,12 @@ export class BoardView {
   showTargets(squares: Square[]): void {
     this.clearTargets()
     for (const square of squares) {
-      const marker = new THREE.Mesh(this.markerGeometry, this.markerMaterial)
+      const kind = this.pieces.has(square) ? 'capture' : 'move'
+      const marker = new THREE.Mesh(this.markerGeometry, this.markerMaterials[kind])
       marker.rotation.x = -Math.PI / 2
       marker.position.copy(squareToWorld(square, BOARD_TOP + 0.12))
       marker.userData.square = square
+      markOverlay(marker)
       this.stage.scene.add(marker)
       this.targetMarkers.push(marker)
     }
@@ -217,18 +218,45 @@ export class BoardView {
   }
 }
 
-/** Soft gold radial glow used for the "you can move here" markers. */
-function createGlowTexture(): THREE.CanvasTexture {
+/**
+ * The "you can move here" markers, in ink with a paper rim so they read on
+ * both square colours: a ring for an empty square, corner brackets for a capture.
+ */
+function createMarkerTexture(kind: 'move' | 'capture'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas')
-  canvas.width = 128
-  canvas.height = 128
+  canvas.width = canvas.height = 128
   const ctx = canvas.getContext('2d')!
-  const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
-  gradient.addColorStop(0, 'rgba(204, 176, 102, 0.6)')
-  gradient.addColorStop(0.5, 'rgba(204, 176, 102, 0.3)')
-  gradient.addColorStop(1, 'rgba(204, 176, 102, 0)')
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, 128, 128)
-  return new THREE.CanvasTexture(canvas)
+  const strokeTwice = (draw: () => void) => {
+    ctx.strokeStyle = '#F2F0EA'
+    ctx.lineWidth = 16
+    draw()
+    ctx.strokeStyle = '#0B0B0B'
+    ctx.lineWidth = 8
+    draw()
+  }
+  ctx.lineCap = 'square'
+  if (kind === 'move') {
+    strokeTwice(() => {
+      ctx.beginPath()
+      ctx.arc(64, 64, 28, 0, Math.PI * 2)
+      ctx.stroke()
+    })
+  } else {
+    const inset = 14
+    const arm = 30
+    strokeTwice(() => {
+      for (const [x, y, dx, dy] of [
+        [inset, inset, 1, 1], [128 - inset, inset, -1, 1], [inset, 128 - inset, 1, -1], [128 - inset, 128 - inset, -1, -1],
+      ]) {
+        ctx.beginPath()
+        ctx.moveTo(x + dx * arm, y)
+        ctx.lineTo(x, y)
+        ctx.lineTo(x, y + dy * arm)
+        ctx.stroke()
+      }
+    })
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
 }
-

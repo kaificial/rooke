@@ -1,28 +1,29 @@
-import { generatePseudoLegal } from '../core'
+import { moveFromUci } from '../core'
 import type { Move, Position } from '../core'
-import { evaluate, PIECE_VALUES } from './evaluate'
+import { Board, QUEEN, SEE_VALUE, moveToUci } from './board'
+import { evaluateBoard, quickEvaluate } from './evaluate'
 import { MATE, MATE_THRESHOLD } from './score'
-import { BOUND_EXACT, BOUND_LOWER, BOUND_UPPER, TranspositionTable, moveKey } from './transposition'
+import { BOUND_EXACT, BOUND_LOWER, BOUND_UPPER, TranspositionTable } from './transposition'
 
 const INFINITY = 1_000_000
-const MAX_PLY = 64
-const MAX_QUIESCENCE_DEPTH = 8
-
-// Search tuning. These are the usual textbook values; none are precious.
-const ASPIRATION_WINDOW = 30
-const NULL_MOVE_MIN_DEPTH = 3
-const REVERSE_FUTILITY_MARGIN = 120 // per ply of remaining depth
-const FUTILITY_MARGIN = 150 // per ply of remaining depth
-const LMR_MIN_DEPTH = 3
-const LMR_AFTER_MOVES = 3
-const TEMPO_BONUS = 10
+const MAX_PLY = 96
+const MAX_MOVES = 256
 
 // Move ordering scores. Higher is searched first.
-const ORDER_TABLE_MOVE = 10_000_000
-const ORDER_PROMOTION = 1_500_000
-const ORDER_CAPTURE = 1_000_000
-const ORDER_KILLER_1 = 900_000
-const ORDER_KILLER_2 = 800_000
+const ORDER_TT = 1 << 30
+const ORDER_GOOD_CAPTURE = 1 << 28
+const ORDER_KILLER_1 = 1 << 27
+const ORDER_KILLER_2 = (1 << 27) - 1
+const ORDER_COUNTER = (1 << 27) - 2
+const ORDER_BAD_CAPTURE = -(1 << 28)
+
+const HISTORY_MAX = 16384
+
+/** Late-move reduction by depth and move number: ln(d) * ln(m) / 2.25 + 0.75, as in many engines. */
+const LMR = new Int8Array(64 * 64)
+for (let d = 1; d < 64; d++) {
+  for (let m = 1; m < 64; m++) LMR[d * 64 + m] = Math.floor(0.75 + (Math.log(d) * Math.log(m)) / 2.25)
+}
 
 export interface Progress {
   /** The best move found so far at this depth. */
@@ -70,21 +71,26 @@ export interface SearchResult {
  * and the transposition table from one pass make the next far more efficient,
  * so a time limit can be honored without ever being left with no answer.
  *
- * On top of plain alpha-beta it uses:
+ * On top of plain alpha-beta (principal variation search) it uses:
  *  - a transposition table (a position reached by two move orders is searched once),
- *  - principal variation search (only the first move gets a full window),
- *  - null-move pruning, reverse futility and futility pruning,
- *  - late move reductions (later quiet moves are searched shallower first),
- *  - killer and history move ordering, plus MVV-LVA for captures,
  *  - aspiration windows at the root,
- *  - check extensions, quiescence search and repetition detection.
+ *  - null-move pruning, reverse futility pruning and razoring,
+ *  - futility pruning, late move pruning and SEE pruning of moves that lose material,
+ *  - late move reductions (later quiet moves are searched shallower first),
+ *  - internal iterative reduction when there is no table move to start with,
+ *  - move ordering by table move, SEE-sorted captures, killers, countermoves and history,
+ *  - check extensions, a quiescence search and repetition detection.
+ *
+ * The search runs on the engine's own fast board (board.ts); the core
+ * `Position` passed in is only read, never changed.
  */
 export function search(pos: Position, options: SearchOptions): SearchResult {
   return new Searcher(pos, options).run()
 }
 
 class Searcher {
-  private readonly pos: Position
+  private readonly root: Position
+  private readonly board: Board
   private readonly options: SearchOptions
   private readonly table: TranspositionTable
   private readonly now: () => number
@@ -94,138 +100,167 @@ class Searcher {
   private nodes = 0
   private stopped = false
 
+  private readonly moves = new Int32Array(MAX_PLY * MAX_MOVES)
+  private readonly scores = new Int32Array(MAX_PLY * MAX_MOVES)
+  private readonly quietsTried = new Int32Array(MAX_PLY * 64)
   private readonly killers = new Int32Array(MAX_PLY * 2)
-  private readonly historyScores = new Int32Array(2 * 64 * 64)
-  private readonly lines: Move[][] = Array.from({ length: MAX_PLY + 2 }, () => [])
+  private readonly history = new Int32Array(2 * 64 * 64)
+  private readonly counters = new Int32Array(64 * 64)
+  /** The move played at each ply of the current line (0 for a null move). */
+  private readonly played = new Int32Array(MAX_PLY + 1)
+  private readonly evals = new Int32Array(MAX_PLY + 1)
+  private readonly pv = new Int32Array(MAX_PLY * MAX_PLY)
+  private readonly pvLength = new Int32Array(MAX_PLY + 1)
 
-  // Hashes of positions before the current one: the game so far, then the search path.
-  private readonly seenLo: number[] = []
-  private readonly seenHi: number[] = []
-
-  private rootMoves: Move[] = []
-  private best: { move: Move; score: number; pv: Move[]; depth: number } | null = null
+  private rootMoves: number[] = []
+  private best: { move: number; score: number; pv: number[]; depth: number } | null = null
 
   constructor(pos: Position, options: SearchOptions) {
-    this.pos = pos
+    this.root = pos
+    this.board = Board.fromPosition(pos)
+    this.board.setHistory(options.history ?? [])
     this.options = options
     this.table = options.table ?? new TranspositionTable(18)
+    this.table.newSearch()
     this.now = options.now ?? (() => Date.now())
     this.startedAt = this.now()
     this.deadline = this.startedAt + options.timeMs
-
-    const history = options.history ?? []
-    for (let i = 0; i + 1 < history.length; i += 2) {
-      this.seenLo.push(history[i])
-      this.seenHi.push(history[i + 1])
-    }
   }
 
   run(): SearchResult {
-    const { pos } = this
-    const sign = pos.turn === 'w' ? 1 : -1
+    const b = this.board
+    const sign = b.side === 0 ? 1 : -1
 
-    this.rootMoves = this.legalRootMoves()
+    this.rootMoves = this.legalMoves()
     if (this.rootMoves.length === 0) {
-      const score = pos.inCheck() ? -MATE : 0
+      const score = b.inCheck() ? -MATE : 0
       return { move: null, score: sign * score || 0, pv: [], depth: 0, nodes: 0, elapsedMs: this.elapsed() }
     }
 
     // A forced move needs no thought. Still report it so the screen has something to show.
     if (this.rootMoves.length === 1) {
       const only = this.rootMoves[0]
-      pos.makeMove(only)
-      const score = -this.quiescence(-INFINITY, INFINITY, 1, 0)
-      pos.unmakeMove()
+      b.make(only)
+      const score = -this.quiescence(-INFINITY, INFINITY, 1)
+      b.unmake()
       this.report(only, score, [only], 1)
-      return { move: only, score: sign * score, pv: [only], depth: 1, nodes: this.nodes, elapsedMs: this.elapsed() }
+      return this.result(only, score, [only], 1)
     }
 
-    let previousScore = 0
-    for (let depth = 1; depth <= Math.min(this.options.maxDepth, MAX_PLY - 1); depth++) {
-      const score = this.searchWithAspiration(depth, previousScore)
+    let previous = 0
+    const limit = Math.min(this.options.maxDepth, MAX_PLY - 8)
+    for (let depth = 1; depth <= limit; depth++) {
+      const score = this.aspiration(depth, previous)
       if (this.stopped) break
-      previousScore = score
+      previous = score
 
-      if (Math.abs(score) >= MATE_THRESHOLD && depth >= 4) break // a forced mate is found; more depth adds nothing
-      // The next pass takes roughly twice as long. Don't begin one we can't finish.
-      if (this.elapsed() > this.options.timeMs * 0.45) break
+      // A forced mate that fits in this depth won't get any shorter by looking deeper.
+      if (Math.abs(score) >= MATE_THRESHOLD && MATE - Math.abs(score) <= depth) break
+      // The think time is a fixed budget per move. An unfinished pass still counts (the root
+      // search keeps any move that proved better), so keep going unless there is clearly
+      // too little time left for the next pass to get through even its first move.
+      if (this.elapsed() > this.options.timeMs * 0.7) break
     }
 
     const best = this.best ?? { move: this.rootMoves[0], score: 0, pv: [this.rootMoves[0]], depth: 0 }
+    return this.result(best.move, best.score, best.pv, best.depth)
+  }
+
+  private result(move: number, score: number, pv: number[], depth: number): SearchResult {
+    const sign = this.board.side === 0 ? 1 : -1
+    const line = this.toCoreLine(pv)
     return {
-      move: best.move,
-      score: sign * best.score,
-      pv: best.pv,
-      depth: best.depth,
+      move: line[0] ?? this.toCoreLine([move])[0],
+      score: sign * score,
+      pv: line,
+      depth,
       nodes: this.nodes,
       elapsedMs: this.elapsed(),
     }
+  }
+
+  /** Turns engine moves into core moves by replaying them on a copy of the root position. */
+  private toCoreLine(line: number[]): Move[] {
+    const pos = this.root.clone()
+    const out: Move[] = []
+    for (const m of line) {
+      const move = moveFromUci(pos, moveToUci(m))
+      if (!move) break
+      out.push(move)
+      pos.makeMove(move)
+    }
+    return out
   }
 
   private elapsed(): number {
     return this.now() - this.startedAt
   }
 
-  private checkTime(): void {
-    if (this.now() >= this.deadline) this.stopped = true
-  }
-
-  private legalRootMoves(): Move[] {
-    const { pos } = this
-    const color = pos.turn
-    const legal: Move[] = []
-    for (const move of generatePseudoLegal(pos)) {
-      pos.makeMove(move)
-      if (!pos.inCheck(color)) legal.push(move)
-      pos.unmakeMove()
+  private legalMoves(): number[] {
+    const b = this.board
+    const n = b.generate(this.moves, 0, false)
+    const legal: number[] = []
+    for (let i = 0; i < n; i++) {
+      if (b.make(this.moves[i])) legal.push(this.moves[i])
+      b.unmake()
     }
     return legal
   }
 
   /** Searches with a narrow window around the last score and widens it if the result falls outside. */
-  private searchWithAspiration(depth: number, previousScore: number): number {
-    if (depth < 4 || Math.abs(previousScore) >= MATE_THRESHOLD) {
-      return this.searchRoot(depth, -INFINITY, INFINITY)
-    }
+  private aspiration(depth: number, previous: number): number {
+    if (depth < 5 || Math.abs(previous) >= MATE_THRESHOLD) return this.searchRoot(depth, -INFINITY, INFINITY)
 
-    let window = ASPIRATION_WINDOW
-    let alpha = previousScore - window
-    let beta = previousScore + window
+    let window = 20
+    let alpha = previous - window
+    let beta = previous + window
     for (;;) {
       const score = this.searchRoot(depth, alpha, beta)
       if (this.stopped) return score
-      if (score <= alpha) alpha = Math.max(-INFINITY, score - window)
-      else if (score >= beta) beta = Math.min(INFINITY, score + window)
-      else return score
-      window *= 2
+      if (score <= alpha) {
+        beta = (alpha + beta) >> 1
+        alpha = Math.max(-INFINITY, score - window)
+      } else if (score >= beta) {
+        beta = Math.min(INFINITY, score + window)
+      } else {
+        return score
+      }
+      window += window >> 1
+      if (window > 1000) {
+        alpha = -INFINITY
+        beta = INFINITY
+      }
     }
   }
 
   private searchRoot(depth: number, alphaStart: number, beta: number): number {
-    const { pos } = this
+    const b = this.board
     let alpha = alphaStart
     let bestScore = -INFINITY
     let bestIndex = 0
     const scores = new Array<number>(this.rootMoves.length).fill(-INFINITY)
+    this.pvLength[0] = 0
 
     for (let i = 0; i < this.rootMoves.length; i++) {
       const move = this.rootMoves[i]
-      this.seenLo.push(pos.hashLo)
-      this.seenHi.push(pos.hashHi)
-      pos.makeMove(move)
+      b.make(move)
+      this.played[0] = move
+      const givesCheck = b.inCheck()
 
       let score: number
       if (i === 0) {
-        score = -this.negamax(depth - 1, -beta, -alpha, 1, true)
+        score = -this.negamax(depth - 1, -beta, -alpha, 1, false)
       } else {
-        score = -this.negamax(depth - 1, -alpha - 1, -alpha, 1, true)
-        if (score > alpha && score < beta && !this.stopped) score = -this.negamax(depth - 1, -beta, -alpha, 1, true)
+        // Later root moves: a reduced null-window look first, if they are quiet and late.
+        let reduction = 0
+        const quiet = !this.isNoisy(move) && !givesCheck
+        if (depth >= 3 && i >= 3 && quiet) reduction = Math.max(0, LMR[Math.min(depth, 63) * 64 + Math.min(i, 63)] - 1)
+        score = -this.negamax(depth - 1 - reduction, -alpha - 1, -alpha, 1, true)
+        if (score > alpha && reduction > 0 && !this.stopped) score = -this.negamax(depth - 1, -alpha - 1, -alpha, 1, true)
+        if (score > alpha && score < beta && !this.stopped) score = -this.negamax(depth - 1, -beta, -alpha, 1, false)
       }
-
-      pos.unmakeMove()
-      this.seenLo.pop()
-      this.seenHi.pop()
-      if (this.stopped) return bestScore
+      b.unmake()
+      if (this.stopped) break
 
       scores[i] = score
       if (score > bestScore) {
@@ -233,7 +268,8 @@ class Searcher {
         bestIndex = i
         if (score > alpha) {
           alpha = score
-          const pv = [move, ...this.lines[1]]
+          const pv = [move]
+          for (let k = 0; k < this.pvLength[1]; k++) pv.push(this.pv[1 * MAX_PLY + k])
           this.best = { move, score, pv, depth }
           if (score < beta) this.report(move, score, pv, depth)
         }
@@ -243,265 +279,356 @@ class Searcher {
 
     // Try the best move first next time, then the rest by how they scored.
     const order = this.rootMoves.map((move, i) => ({ move, score: i === bestIndex ? INFINITY : scores[i] }))
-    order.sort((a, b) => b.score - a.score)
+    order.sort((a, c) => c.score - a.score)
     this.rootMoves = order.map((entry) => entry.move)
     return bestScore
   }
 
-  private report(move: Move, score: number, pv: Move[], depth: number): void {
-    const sign = this.pos.turn === 'w' ? 1 : -1
-    this.options.onProgress?.({ move, score: sign * score, pv, depth, nodes: this.nodes, elapsedMs: this.elapsed() })
+  private report(_move: number, score: number, pv: number[], depth: number): void {
+    if (!this.options.onProgress) return
+    const sign = this.board.side === 0 ? 1 : -1
+    const line = this.toCoreLine(pv)
+    if (line.length === 0) return
+    this.options.onProgress({ move: line[0], score: sign * score, pv: line, depth, nodes: this.nodes, elapsedMs: this.elapsed() })
   }
 
-  /** Static evaluation from the point of view of the side to move. */
-  private evaluateForMover(): number {
-    const score = evaluate(this.pos)
-    return (this.pos.turn === 'w' ? score : -score) + TEMPO_BONUS
+  private isNoisy(m: number): boolean {
+    return ((m >> 12) & 7) !== 0 || this.board.capturedBy(m) !== 0
   }
 
-  private isRepetition(): boolean {
-    const { pos } = this
-    const count = this.seenLo.length
-    // Only positions since the last capture or pawn move can match, and only every second one (same side to move).
-    for (let i = count - 2; i >= 0 && i >= count - pos.halfmove; i -= 2) {
-      if (this.seenLo[i] === pos.hashLo && this.seenHi[i] === pos.hashHi) return true
-    }
-    return false
+  private checkTime(): void {
+    if (this.now() >= this.deadline) this.stopped = true
   }
 
-  private hasNonPawnMaterial(color: 'w' | 'b'): boolean {
-    for (let sq = 0; sq < 64; sq++) {
-      const piece = this.pos.board[sq]
-      if (piece && piece.color === color && piece.type !== 'p' && piece.type !== 'k') return true
-    }
-    return false
-  }
-
-  private negamax(depth: number, alphaIn: number, betaIn: number, ply: number, allowNull: boolean): number {
-    const { pos, table } = this
+  private negamax(depthIn: number, alphaIn: number, betaIn: number, ply: number, cutNode: boolean): number {
+    const b = this.board
+    const table = this.table
+    let depth = depthIn
     let alpha = alphaIn
     let beta = betaIn
-    this.lines[ply].length = 0
+    this.pvLength[ply] = 0
 
     if ((++this.nodes & 2047) === 0) this.checkTime()
     if (this.stopped) return 0
 
-    if (pos.halfmove >= 100 || this.isRepetition()) return 0
-    if (ply >= MAX_PLY - 1) return this.evaluateForMover()
+    if (b.halfmove >= 100 || b.isRepetition()) return 0
+    if (ply >= MAX_PLY - 2) return evaluateBoard(b)
 
     // If a mate is already known, a slower mate or a later loss is no use here.
     alpha = Math.max(alpha, -MATE + ply)
     beta = Math.min(beta, MATE - ply - 1)
     if (alpha >= beta) return alpha
 
-    const inCheck = pos.inCheck()
+    const inCheck = b.inCheck()
     if (inCheck) depth++ // never stop in the middle of a check
-    if (depth <= 0) return this.quiescence(alpha, beta, ply, 0)
+    if (depth <= 0) return this.quiescence(alpha, beta, ply)
 
     const pvNode = beta - alpha > 1
-    const color = pos.turn
+    const us = b.side
 
-    let tableMove = 0
-    const hit = table.probe(pos.hashLo, pos.hashHi)
+    let ttMove = 0
+    let ttScore = 0
+    let ttBound = 0
+    let ttDepth = -1
+    const hit = table.probe(b.hashLo, b.hashHi)
     if (hit >= 0) {
-      tableMove = table.move[hit]
-      if (!pvNode && table.depth[hit] >= depth) {
-        const stored = fromTable(table.score[hit], ply)
-        const bound = table.bound[hit]
-        if (bound === BOUND_EXACT) return stored
-        if (bound === BOUND_LOWER && stored >= beta) return stored
-        if (bound === BOUND_UPPER && stored <= alpha) return stored
+      ttMove = table.move[hit]
+      ttScore = fromTable(table.score[hit], ply)
+      ttBound = table.bound[hit]
+      ttDepth = table.depth[hit]
+      if (!pvNode && ttDepth >= depth) {
+        if (ttBound === BOUND_EXACT) return ttScore
+        if (ttBound === BOUND_LOWER && ttScore >= beta) return ttScore
+        if (ttBound === BOUND_UPPER && ttScore <= alpha) return ttScore
       }
     }
 
-    const staticEval = inCheck ? 0 : this.evaluateForMover()
-
-    if (!pvNode && !inCheck) {
-      // Reverse futility: far enough ahead already that a shallow search won't change anything.
-      if (depth <= 3 && staticEval - REVERSE_FUTILITY_MARGIN * depth >= beta) return staticEval
-
-      // Null move: if passing still leaves us above beta, a real move surely would too.
-      if (allowNull && depth >= NULL_MOVE_MIN_DEPTH && staticEval >= beta && this.hasNonPawnMaterial(color)) {
-        const reduction = 2 + (depth >= 6 ? 1 : 0)
-        this.seenLo.push(pos.hashLo)
-        this.seenHi.push(pos.hashHi)
-        pos.makeNullMove()
-        const score = -this.negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1, false)
-        pos.unmakeMove()
-        this.seenLo.pop()
-        this.seenHi.pop()
-        if (this.stopped) return 0
-        if (score >= beta) return score >= MATE_THRESHOLD ? beta : score
+    let staticEval = -INFINITY
+    let improving = false
+    if (!inCheck) {
+      staticEval = evaluateBoard(b)
+      // The table's score is a better guess than the static evaluation when its bound allows it.
+      let estimate = staticEval
+      if (hit >= 0 && (ttBound === BOUND_EXACT || (ttBound === BOUND_LOWER ? ttScore > staticEval : ttScore < staticEval))) {
+        estimate = ttScore
       }
+      this.evals[ply] = staticEval
+      improving = ply >= 2 && this.evals[ply - 2] !== -INFINITY && staticEval > this.evals[ply - 2]
+
+      if (!pvNode && Math.abs(beta) < MATE_THRESHOLD) {
+        // Reverse futility: far enough ahead already that a shallow search won't change anything.
+        if (depth <= 7 && estimate - (75 * depth - (improving ? 60 : 0)) >= beta) return estimate
+
+        // Razoring: hopelessly behind at low depth, so only captures could save it.
+        if (depth <= 2 && estimate + 250 * depth < alpha) {
+          const score = this.quiescence(alpha - 1, alpha, ply)
+          if (score < alpha) return score
+        }
+
+        // Null move: if passing still leaves us above beta, a real move surely would too.
+        if (depth >= 3 && estimate >= beta && this.played[ply - 1] !== 0 && b.hasNonPawnMaterial(us)) {
+          const reduction = 3 + Math.floor(depth / 4) + Math.min(3, Math.floor((estimate - beta) / 200))
+          b.makeNull()
+          this.played[ply] = 0
+          const score = -this.negamax(depth - 1 - reduction, -beta, -beta + 1, ply + 1, !cutNode)
+          b.unmakeNull()
+          if (this.stopped) return 0
+          if (score >= beta) return score >= MATE_THRESHOLD ? beta : score
+        }
+      }
+    } else {
+      this.evals[ply] = -INFINITY
     }
 
-    const moves = generatePseudoLegal(pos)
-    const order = this.scoreMoves(moves, tableMove, ply, color)
-    const futile = !pvNode && !inCheck && depth <= 2 && staticEval + FUTILITY_MARGIN * depth <= alpha
+    // Internal iterative reduction: with no table move to start from, a full-depth search here is a guess anyway.
+    if (depth >= 4 && ttMove === 0 && (pvNode || cutNode)) depth--
 
+    const base = ply * MAX_MOVES
+    const end = b.generate(this.moves, base, false)
+    this.scoreMoves(base, end, ttMove, ply, false)
+
+    const previous = this.played[ply - 1]
     let best = -INFINITY
-    let bestMove: Move | null = null
-    let legalCount = 0
+    let bestMove = 0
+    let legal = 0
+    let quiets = 0
+    const futilityMargin = staticEval + 90 + 90 * depth
+    const lmpLimit = improving ? 3 + depth * depth : (3 + depth * depth) >> 1
 
-    for (let i = 0; i < moves.length; i++) {
-      const move = pickBest(moves, order, i)
+    for (let i = base; i < end; i++) {
+      const move = this.pick(i, end)
+      const captured = b.capturedBy(move)
+      const promo = (move >> 12) & 7
+      const quiet = !captured && !promo
+      const orderScore = this.scores[i]
 
-      this.seenLo.push(pos.hashLo)
-      this.seenHi.push(pos.hashHi)
-      pos.makeMove(move)
-      if (pos.inCheck(color)) {
-        pos.unmakeMove()
-        this.seenLo.pop()
-        this.seenHi.pop()
+      // Pruning of hopeless moves, once there is at least one move that doesn't lose to mate.
+      if (ply > 0 && best > -MATE_THRESHOLD && !inCheck) {
+        if (quiet) {
+          if (!pvNode && depth <= 8 && quiets >= lmpLimit) continue
+          if (depth <= 8 && futilityMargin <= alpha && orderScore < ORDER_COUNTER) continue
+          if (depth <= 8 && orderScore < ORDER_COUNTER && b.see(move) < -25 * depth * depth) continue
+        } else if (depth <= 6 && orderScore < ORDER_GOOD_CAPTURE && b.see(move) < -95 * depth) {
+          continue
+        }
+      }
+
+      if (!b.make(move)) {
+        b.unmake()
         continue
       }
-      legalCount++
-
-      const quiet = !move.captured && !move.promotion
-      if (futile && quiet && legalCount > 1 && !pos.inCheck()) {
-        pos.unmakeMove()
-        this.seenLo.pop()
-        this.seenHi.pop()
-        continue
-      }
+      legal++
+      this.played[ply] = move
+      const givesCheck = b.inCheck()
 
       let score: number
-      if (legalCount === 1) {
-        score = -this.negamax(depth - 1, -beta, -alpha, ply + 1, true)
+      if (legal === 1) {
+        score = -this.negamax(depth - 1, -beta, -alpha, ply + 1, !pvNode && !cutNode)
       } else {
-        // Later quiet moves are unlikely to matter, so look at them a little shallower first.
         let reduction = 0
-        if (depth >= LMR_MIN_DEPTH && legalCount > LMR_AFTER_MOVES && quiet && !inCheck) {
-          reduction = legalCount > 8 ? 2 : 1
+        if (depth >= 3 && legal > 1 + (pvNode ? 1 : 0) && (quiet || orderScore < 0)) {
+          reduction = LMR[Math.min(depth, 63) * 64 + Math.min(legal, 63)]
           if (pvNode) reduction--
+          if (cutNode) reduction++
+          if (!improving) reduction++
+          if (givesCheck) reduction--
+          if (orderScore >= ORDER_COUNTER) reduction-- // killers and the countermove
+          if (quiet) reduction -= Math.trunc(this.history[(us * 64 + (move & 63)) * 64 + ((move >> 6) & 63)] / 6000)
+          reduction = Math.max(0, Math.min(reduction, depth - 2))
         }
         score = -this.negamax(depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, true)
-        if (score > alpha && reduction > 0) score = -this.negamax(depth - 1, -alpha - 1, -alpha, ply + 1, true)
-        if (score > alpha && score < beta) score = -this.negamax(depth - 1, -beta, -alpha, ply + 1, true)
+        if (score > alpha && reduction > 0) score = -this.negamax(depth - 1, -alpha - 1, -alpha, ply + 1, !cutNode)
+        if (score > alpha && score < beta) score = -this.negamax(depth - 1, -beta, -alpha, ply + 1, false)
       }
-
-      pos.unmakeMove()
-      this.seenLo.pop()
-      this.seenHi.pop()
+      b.unmake()
       if (this.stopped) return 0
 
       if (score > best) {
         best = score
-        bestMove = move
         if (score > alpha) {
+          bestMove = move
           alpha = score
-          const line = this.lines[ply]
-          line.length = 0
-          line.push(move, ...this.lines[ply + 1])
+          const row = ply * MAX_PLY
+          const child = (ply + 1) * MAX_PLY
+          this.pv[row] = move
+          const n = this.pvLength[ply + 1]
+          for (let k = 0; k < n; k++) this.pv[row + 1 + k] = this.pv[child + k]
+          this.pvLength[ply] = n + 1
 
           if (alpha >= beta) {
-            if (quiet) this.rememberQuiet(move, depth, ply, color)
+            if (quiet) this.rewardQuiet(move, previous, depth, ply, us, quiets)
             break
           }
         }
       }
+      if (quiet && quiets < 64) this.quietsTried[ply * 64 + quiets++] = move
     }
 
-    if (legalCount === 0) return inCheck ? -(MATE - ply) : 0
+    if (legal === 0) return inCheck ? -MATE + ply : 0
 
-    const bound = best >= beta ? BOUND_LOWER : best > alphaIn ? BOUND_EXACT : BOUND_UPPER
-    table.store(pos.hashLo, pos.hashHi, depth, toTable(best, ply), bound, bestMove ? moveKey(bestMove) : 0)
+    const bound = best >= beta ? BOUND_LOWER : bestMove !== 0 ? BOUND_EXACT : BOUND_UPPER
+    table.store(b.hashLo, b.hashHi, depth, toTable(best, ply), bound, bestMove || ttMove)
     return best
   }
 
-  /** Searches only captures and promotions, so a trade that is half over isn't scored as if it were done. */
-  private quiescence(alphaIn: number, beta: number, ply: number, qdepth: number): number {
-    const { pos } = this
+  /** Searches only captures and promotions (all moves when in check), so a trade that is half over isn't scored as if it were done. */
+  private quiescence(alphaIn: number, beta: number, ply: number): number {
+    const b = this.board
     let alpha = alphaIn
 
     if ((++this.nodes & 2047) === 0) this.checkTime()
     if (this.stopped) return 0
-    if (ply >= MAX_PLY - 1) return this.evaluateForMover()
+    if (ply >= MAX_PLY - 2) return evaluateBoard(b)
+    if (b.halfmove >= 100) return 0
 
-    const inCheck = pos.inCheck()
+    const hit = this.table.probe(b.hashLo, b.hashHi)
+    let ttMove = 0
+    if (hit >= 0) {
+      ttMove = this.table.move[hit]
+      const score = fromTable(this.table.score[hit], ply)
+      const bound = this.table.bound[hit]
+      if (bound === BOUND_EXACT || (bound === BOUND_LOWER && score >= beta) || (bound === BOUND_UPPER && score <= alpha)) return score
+    }
+
+    const inCheck = b.inCheck()
     let best = -INFINITY
-    let stand = 0
+    let stand = -INFINITY
     if (!inCheck) {
-      stand = this.evaluateForMover()
+      // Lazy evaluation: when material alone is far beyond beta, the rest won't bring it back.
+      const quick = quickEvaluate(b)
+      stand = quick - 400 >= beta ? quick : evaluateBoard(b)
       if (stand >= beta) return stand
       if (stand > alpha) alpha = stand
       best = stand
-      if (qdepth >= MAX_QUIESCENCE_DEPTH) return stand
     }
 
-    const color = pos.turn
-    const moves = inCheck ? generatePseudoLegal(pos) : generatePseudoLegal(pos, { noisyOnly: true })
-    const order = this.scoreMoves(moves, 0, ply, color, true)
-    let legalCount = 0
+    const base = ply * MAX_MOVES
+    const end = b.generate(this.moves, base, !inCheck)
+    this.scoreMoves(base, end, ttMove, ply, !inCheck)
+    let legal = 0
+    let bestMove = 0
 
-    for (let i = 0; i < moves.length; i++) {
-      const move = pickBest(moves, order, i)
+    for (let i = base; i < end; i++) {
+      const move = this.pick(i, end)
+      if (!inCheck) {
+        const captured = b.capturedBy(move)
+        const promo = (move >> 12) & 7
+        // Delta pruning: even winning this piece outright can't lift us back to alpha.
+        if (!promo && stand + SEE_VALUE[captured & 7] + 200 <= alpha) continue
+        // Captures that lose material are not worth a look here.
+        if (this.scores[i] < ORDER_GOOD_CAPTURE && b.see(move) < 0) continue
+      }
 
-      // Delta pruning: even winning this piece outright can't lift us back to alpha.
-      if (!inCheck && !move.promotion && move.captured && stand + PIECE_VALUES[move.captured] + 200 < alpha) continue
-
-      pos.makeMove(move)
-      if (pos.inCheck(color)) {
-        pos.unmakeMove()
+      if (!b.make(move)) {
+        b.unmake()
         continue
       }
-      legalCount++
-      const score = -this.quiescence(-beta, -alpha, ply + 1, qdepth + 1)
-      pos.unmakeMove()
+      legal++
+      const score = -this.quiescence(-beta, -alpha, ply + 1)
+      b.unmake()
       if (this.stopped) return 0
 
       if (score > best) {
         best = score
         if (score > alpha) {
           alpha = score
+          bestMove = move
           if (alpha >= beta) break
         }
       }
     }
 
-    if (inCheck && legalCount === 0) return -(MATE - ply)
+    if (inCheck && legal === 0) return -MATE + ply
+
+    const bound = best >= beta ? BOUND_LOWER : bestMove !== 0 ? BOUND_EXACT : BOUND_UPPER
+    this.table.store(b.hashLo, b.hashHi, 0, toTable(best, ply), bound, bestMove)
     return best
   }
 
-  /** Orders moves: the table move, then promotions and captures (best trades first), then killers, then by history. */
-  private scoreMoves(moves: Move[], tableMove: number, ply: number, color: 'w' | 'b', noisyOnly = false): number[] {
+  /**
+   * Orders moves: the table move, then captures that don't lose material (most
+   * valuable victim first), then killers and the countermove, then quiet moves
+   * by history, then losing captures.
+   */
+  private scoreMoves(start: number, end: number, ttMove: number, ply: number, noisyOnly: boolean): void {
+    const b = this.board
+    const us = b.side
     const killer1 = this.killers[ply * 2]
     const killer2 = this.killers[ply * 2 + 1]
-    const side = color === 'w' ? 0 : 1
+    const previous = ply > 0 ? this.played[ply - 1] : 0
+    const counter = previous ? this.counters[(previous & 63) * 64 + ((previous >> 6) & 63)] : 0
 
-    return moves.map((move) => {
-      const key = moveKey(move)
-      if (key === tableMove) return ORDER_TABLE_MOVE
-      if (move.promotion) return ORDER_PROMOTION + PIECE_VALUES[move.promotion]
-      if (move.captured) return ORDER_CAPTURE + PIECE_VALUES[move.captured] * 10 - PIECE_VALUES[move.piece] / 10
-      if (noisyOnly) return 0
-      if (key === killer1) return ORDER_KILLER_1
-      if (key === killer2) return ORDER_KILLER_2
-      return this.historyScores[(side * 64 + move.from) * 64 + move.to]
-    })
-  }
-
-  /** A quiet move that caused a cutoff is probably good in sibling positions too. */
-  private rememberQuiet(move: Move, depth: number, ply: number, color: 'w' | 'b'): void {
-    const key = moveKey(move)
-    if (this.killers[ply * 2] !== key) {
-      this.killers[ply * 2 + 1] = this.killers[ply * 2]
-      this.killers[ply * 2] = key
+    for (let i = start; i < end; i++) {
+      const m = this.moves[i]
+      if (m === ttMove) {
+        this.scores[i] = ORDER_TT
+        continue
+      }
+      const captured = b.capturedBy(m) & 7
+      const promo = (m >> 12) & 7
+      if (captured || promo) {
+        const attacker = b.sq[m & 63] & 7
+        const mvvLva = SEE_VALUE[captured] * 8 - SEE_VALUE[attacker] / 100 + (promo === QUEEN ? 9000 : 0)
+        // Underpromotions are almost never right; put them last.
+        if (promo && promo !== QUEEN) {
+          this.scores[i] = ORDER_BAD_CAPTURE - 1000 + promo
+          continue
+        }
+        const safe = SEE_VALUE[captured] >= SEE_VALUE[attacker] || b.see(m) >= 0
+        this.scores[i] = (safe ? ORDER_GOOD_CAPTURE : ORDER_BAD_CAPTURE) + mvvLva
+        continue
+      }
+      if (noisyOnly) {
+        this.scores[i] = 0
+        continue
+      }
+      if (m === killer1) this.scores[i] = ORDER_KILLER_1
+      else if (m === killer2) this.scores[i] = ORDER_KILLER_2
+      else if (m === counter) this.scores[i] = ORDER_COUNTER
+      else this.scores[i] = this.history[(us * 64 + (m & 63)) * 64 + ((m >> 6) & 63)]
     }
-    const index = ((color === 'w' ? 0 : 1) * 64 + move.from) * 64 + move.to
-    this.historyScores[index] = Math.min(this.historyScores[index] + depth * depth, 500_000)
   }
-}
 
-/** Selection-sort step: swaps the best remaining move into position `from` and returns it. */
-function pickBest(moves: Move[], scores: number[], from: number): Move {
-  let best = from
-  for (let i = from + 1; i < moves.length; i++) if (scores[i] > scores[best]) best = i
-  if (best !== from) {
-    ;[moves[from], moves[best]] = [moves[best], moves[from]]
-    ;[scores[from], scores[best]] = [scores[best], scores[from]]
+  /** Selection-sort step: swaps the best remaining move into position `from` and returns it. */
+  private pick(from: number, end: number): number {
+    const scores = this.scores
+    const moves = this.moves
+    let best = from
+    for (let i = from + 1; i < end; i++) if (scores[i] > scores[best]) best = i
+    if (best !== from) {
+      const m = moves[from]
+      moves[from] = moves[best]
+      moves[best] = m
+      const s = scores[from]
+      scores[from] = scores[best]
+      scores[best] = s
+    }
+    return moves[from]
   }
-  return moves[from]
+
+  /**
+   * A quiet move that caused a cutoff is probably good in sibling positions too:
+   * remember it as a killer and countermove, raise its history and lower the
+   * history of the quiet moves tried before it.
+   */
+  private rewardQuiet(move: number, previous: number, depth: number, ply: number, us: number, tried: number): void {
+    if (this.killers[ply * 2] !== move) {
+      this.killers[ply * 2 + 1] = this.killers[ply * 2]
+      this.killers[ply * 2] = move
+    }
+    if (previous) this.counters[(previous & 63) * 64 + ((previous >> 6) & 63)] = move
+
+    const bonus = Math.min(1600, 32 * depth * depth)
+    this.updateHistory(move, us, bonus)
+    for (let k = 0; k < tried; k++) this.updateHistory(this.quietsTried[ply * 64 + k], us, -bonus)
+  }
+
+  private updateHistory(move: number, us: number, bonus: number): void {
+    const index = (us * 64 + (move & 63)) * 64 + ((move >> 6) & 63)
+    const h = this.history[index]
+    // Gravity: the closer a score is to the cap, the less a bonus moves it.
+    this.history[index] = h + bonus - Math.trunc((h * Math.abs(bonus)) / HISTORY_MAX)
+  }
 }
 
 // Mate scores are relative to the node that found them ("mate in 3 from here"), but a table

@@ -10,10 +10,17 @@
     "start": "node server.cjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "bench": "node scripts/run.mjs scripts/bench.ts",
+    "match": "node scripts/run.mjs scripts/match.ts",
+    "verify:rules": "node scripts/run.mjs scripts/verify-rules.ts",
+    "postinstall": "node scripts/copy-stockfish.mjs",
+    "acpl": "node scripts/run.mjs scripts/acpl.ts"
   },
   "devDependencies": {
     "@types/three": "^0.182.0",
+    "esbuild": "^0.27.7",
+    "stockfish": "^19.0.2",
     "typescript": "~5.9.3",
     "vite": "^7.2.4",
     "vitest": "^3.2.7"

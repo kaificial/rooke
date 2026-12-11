@@ -1,10 +1,14 @@
 import * as THREE from 'three'
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Color, PieceType } from '../core'
+import { OUTLINE_WIDTH } from './materials'
 import type { Materials } from './materials'
 
 /** One mesh of a piece: a shared geometry plus where it sits. */
 interface Part {
   geometry: THREE.BufferGeometry
+  /** The same shape with smooth normals, so the pushed-out outline has no cracks at hard edges. */
+  outlineGeometry?: THREE.BufferGeometry
   y: number
   /** Lathe bodies cast and receive shadows; the small details only cast them. */
   receiveShadow?: boolean
@@ -75,19 +79,51 @@ const BUILDERS: Record<PieceType, () => Part[]> = {
   ],
 }
 
+/** Radius of each piece's base where it meets the board. */
+const BASE_RADIUS: Record<PieceType, number> = { p: 0.35, r: 0.35, n: 0.4, b: 0.35, q: 0.35, k: 0.35 }
+
+/**
+ * The inverted-hull outline dips below the board along a piece's bottom edge,
+ * so the base would lose its outline exactly where it meets the squares. A flat
+ * ring on the board, just outside the base, draws that missing stretch.
+ */
+const contactCache = new Map<PieceType, THREE.BufferGeometry>()
+function contactRing(type: PieceType): THREE.BufferGeometry {
+  let ring = contactCache.get(type)
+  if (!ring) {
+    const r = BASE_RADIUS[type]
+    ring = new THREE.RingGeometry(r - 0.01, r + OUTLINE_WIDTH * 1.4, 48)
+    ring.rotateX(-Math.PI / 2)
+    contactCache.set(type, ring)
+  }
+  return ring
+}
+
 // Geometry is identical for both colors and every piece of a type, so build each once.
 const partCache = new Map<PieceType, Part[]>()
 
 function partsFor(type: PieceType): Part[] {
   let parts = partCache.get(type)
   if (!parts) {
-    parts = BUILDERS[type]()
+    parts = BUILDERS[type]().map((part) => ({ ...part, outlineGeometry: smoothNormals(part.geometry) }))
     partCache.set(type, parts)
   }
   return parts
 }
 
-/** Builds the 3D model of a piece. No imported assets: it is all lathes, spheres and boxes. */
+function smoothNormals(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const positionsOnly = new THREE.BufferGeometry()
+  positionsOnly.setAttribute('position', geometry.getAttribute('position'))
+  if (geometry.index) positionsOnly.setIndex(geometry.index)
+  const merged = mergeVertices(positionsOnly, 1e-4)
+  merged.computeVertexNormals()
+  return merged
+}
+
+/**
+ * Builds the 3D model of a piece. No imported assets: it is all lathes, spheres
+ * and boxes, each with an outline shell behind it (marked `userData.outline`).
+ */
 export function createPieceMesh(type: PieceType, color: Color, materials: Materials): THREE.Group {
   const group = new THREE.Group()
   for (const part of partsFor(type)) {
@@ -97,6 +133,16 @@ export function createPieceMesh(type: PieceType, color: Color, materials: Materi
     mesh.receiveShadow = part.receiveShadow ?? false
     if (part.facing) mesh.rotation.y = part.facing[color]
     group.add(mesh)
+
+    const outline = new THREE.Mesh(part.outlineGeometry ?? part.geometry, materials.outline[color])
+    outline.position.copy(mesh.position)
+    outline.rotation.copy(mesh.rotation)
+    outline.userData.outline = true
+    group.add(outline)
   }
+  const contact = new THREE.Mesh(contactRing(type), materials.contact[color])
+  contact.position.y = 0.004 // just above the square, clear of z-fighting
+  contact.userData.outline = true
+  group.add(contact)
   return group
 }

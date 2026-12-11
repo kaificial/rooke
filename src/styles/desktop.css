@@ -1,0 +1,76 @@
+/*
+ * The menu bar across the top of the game screen, in the old desktop style.
+ */
+
+/* ---- Menu bar ---- */
+.menu-bar {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: var(--menu-height);
+  z-index: 1500;
+  display: flex;
+  align-items: stretch;
+  background: var(--paper);
+  border-bottom: 1px solid var(--ink);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--ink);
+  padding: 0 8px;
+}
+.menu-bar__logo {
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 4px;
+}
+.menu-bar__logo .logo-mark { width: 20px; height: 20px; }
+.menu-bar__menus { display: flex; align-items: stretch; }
+.menu { position: relative; display: flex; }
+.menu__title {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.menu__title:hover, .menu__title.is-open {
+  background: var(--ink);
+  color: var(--paper);
+}
+.menu__list {
+  position: absolute;
+  top: calc(var(--menu-height) - 1px);
+  left: 0;
+  min-width: 190px;
+  padding: 3px 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 1600;
+}
+.menu__list[hidden] { display: none; }
+.menu__item {
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 4px 16px 4px 6px;
+  cursor: pointer;
+  white-space: pre;
+}
+.menu__item:hover, .menu__item:focus-visible {
+  background: var(--ink);
+  color: var(--paper);
+  outline: none;
+}
+.menu__item[aria-disabled='true'] {
+  color: var(--slate);
+  background: none;
+  cursor: default;
+}
+
+.menu-bar__status {
+  margin-left: auto;
+  display: flex;
+  align-items: stretch;
+}
