@@ -4,6 +4,7 @@
 
   TypeScript · Three.js · a chess engine written from scratch, running in a Web Worker
 
+https://github.com/user-attachments/assets/731acd73-5cc7-4116-ab39-b1134f733ea8
 
 ---
 
