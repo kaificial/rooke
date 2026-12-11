@@ -78,20 +78,57 @@
 #ui-sidebar .sidebar-section[hidden] { display: none; }
 
 /* ---- Engine log (right) ---- */
-#ai-log {
+/* One engine log, or two stacked (Rooke vs Stockfish), White's on top. */
+#ai-logs {
   position: fixed;
   right: 20px;
   top: calc(var(--menu-height) + 70px);
   width: 310px;
+  max-height: calc(100vh - var(--menu-height) - 90px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  z-index: 1000;
+  pointer-events: none;
+}
+#ai-logs.ai-logs--flip { flex-direction: column-reverse; justify-content: flex-end; }
+.ai-log {
   max-height: 420px;
+  min-height: 0;
   display: none;
   flex-direction: column;
-  z-index: 1000;
+  pointer-events: auto;
 }
+/* Two logs share the column. */
+#ai-logs:has(.ai-log + .ai-log) .ai-log { max-height: 280px; }
+
+.log-subtitle span:empty { display: none; }
+.ai-log[data-side] .log-subtitle { justify-content: space-between; }
+
+/* Which colour an engine plays: paper with an ink rim for White, solid ink for Black. */
+.side-chip {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--ink);
+  font-family: var(--font-ui);
+  font-size: 9px;
+  line-height: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  vertical-align: 1px;
+}
+.side-chip--w { background: var(--paper); color: var(--ink); }
+.side-chip--b { background: var(--ink); color: var(--paper); }
+.clock.active .side-chip { border-color: var(--paper); }
 .log-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   font-family: var(--font-ui);
   font-size: 9px;
   text-align: center;
+  justify-content: center;
   padding: 4px 8px;
   border-bottom: 1px solid var(--ink);
 }
@@ -112,11 +149,10 @@
 .log-mark { font-size: 12px; line-height: 21px; }
 .log-action { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .log-good { font-weight: 700; }
-.log-bad { font-style: italic; }
 .log-info { }
 
 /* 1-bit scrollbars: a dithered track and a solid thumb. */
-#ai-log .log-entries, #move-history { scrollbar-width: thin; scrollbar-color: var(--ink) var(--paper); }
+#ai-logs .log-entries, #move-history { scrollbar-width: thin; scrollbar-color: var(--ink) var(--paper); }
 .log-entries::-webkit-scrollbar, #move-history::-webkit-scrollbar { width: 12px; }
 .log-entries::-webkit-scrollbar-track, #move-history::-webkit-scrollbar-track {
   background: var(--dither-50);
@@ -140,6 +176,18 @@
   box-shadow: var(--shadow-hard);
 }
 .material-tray svg { width: 18px; height: 18px; }
+/* A captured piece keeps its place: faded, with a slash through it. */
+.material-slot { position: relative; display: block; line-height: 0; }
+.material-slot--dead svg { opacity: 0.25; }
+.material-slot--dead::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: 50%;
+  border-top: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
 #white-material { left: 20px; background: var(--paper); color: var(--ink); }
 #black-material { right: 20px; background: var(--ink); color: var(--paper); }
 
@@ -162,14 +210,18 @@
   }
   #move-history { max-height: 80px; }
 
-  #ai-log {
+  #ai-logs {
     top: auto;
     bottom: 260px;
     right: 10px;
     left: 10px;
     width: auto;
-    max-height: 150px;
+    max-height: none;
+    flex-direction: row;
+    gap: 8px;
   }
+  #ai-logs.ai-logs--flip { flex-direction: row-reverse; }
+  #ai-logs .ai-log { flex: 1; min-width: 0; max-height: 150px; }
 
   .material-tray { top: calc(var(--menu-height) + 8px); padding: 2px 4px; }
   .material-tray svg { width: 13px; height: 13px; }

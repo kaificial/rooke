@@ -1,4 +1,5 @@
 import type { Color } from '../../core'
+import { sideChip } from './aiLog'
 import { fromHtml, query } from '../dom'
 
 export function formatClock(totalSeconds: number): string {
@@ -14,13 +15,19 @@ export class Clocks {
   private readonly sides: Record<Color, HTMLElement>
   private readonly values: Record<Color, HTMLElement>
 
+  private readonly labels: Record<Color, HTMLElement>
+
   constructor(initialSeconds: number) {
     this.element = fromHtml(`
       <div id="clocks" aria-label="Clocks">
-        <div class="clock" data-side="w"><span class="clock__label">White</span><span class="clock__value" data-color="w"></span></div>
-        <div class="clock" data-side="b"><span class="clock__label">Black</span><span class="clock__value" data-color="b"></span></div>
+        <div class="clock" data-side="w"><span class="clock__label" data-label="w">White</span><span class="clock__value" data-color="w"></span></div>
+        <div class="clock" data-side="b"><span class="clock__label" data-label="b">Black</span><span class="clock__value" data-color="b"></span></div>
       </div>
     `)
+    this.labels = {
+      w: query(this.element, '[data-label="w"]'),
+      b: query(this.element, '[data-label="b"]'),
+    }
     this.sides = {
       w: query(this.element, '[data-side="w"]'),
       b: query(this.element, '[data-side="b"]'),
@@ -35,6 +42,12 @@ export class Clocks {
 
   mount(parent: HTMLElement = document.body): void {
     parent.appendChild(this.element)
+  }
+
+  /** Names each clock, e.g. "Rooke" and "Stockfish" when two engines play. */
+  /** Names each clock after the engine on that side, with a chip for its colour. */
+  setNames(names: Record<Color, string>): void {
+    for (const color of ['w', 'b'] as const) this.labels[color].innerHTML = `${names[color]} ${sideChip(color)}`
   }
 
   setTime(color: Color, seconds: number): void {

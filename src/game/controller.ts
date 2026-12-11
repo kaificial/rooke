@@ -1,5 +1,5 @@
-import { AiCancelled } from '../ai/aiPlayer'
-import type { AiPlayer } from '../ai/aiPlayer'
+import { AiCancelled } from '../ai/enginePlayer'
+import type { EnginePlayer } from '../ai/enginePlayer'
 import type { AiVisualizer } from '../ai/visualizer'
 import { CONFIG } from '../config'
 import { Game } from '../core'
@@ -11,25 +11,29 @@ import { ChessClock } from './clock'
 interface Dependencies {
   board: BoardView
   hud: Hud
-  /** Null in sandbox mode, where the human plays both sides. */
-  ai: AiPlayer | null
+  /**
+   * The engines and which side each plays. A side without one is played by
+   * the human: both in sandbox mode, neither when two engines play each other.
+   */
+  players: EnginePlayer[]
   visualizer: AiVisualizer | null
 }
 
 const sideName = (color: Color) => (color === 'w' ? 'White' : 'Black')
 
-function describeOutcome(outcome: Outcome): string {
+function describeOutcome(outcome: Outcome, nameOf: (color: Color) => string): string {
   switch (outcome.kind) {
     case 'checkmate':
-      return `Checkmate! ${sideName(outcome.winner)} wins!`
+      return `Checkmate! ${nameOf(outcome.winner)} wins!`
     case 'timeout':
-      return `${sideName(outcome.winner)} wins on time`
+      return `${nameOf(outcome.winner)} wins on time`
     case 'draw':
       return {
         stalemate: 'Draw by stalemate',
         'fifty-move': 'Draw by the fifty-move rule',
         repetition: 'Draw by repetition',
         'insufficient-material': 'Draw: not enough material',
+        'timeout-vs-insufficient': 'Draw: time ran out, but no mate was possible',
       }[outcome.reason]
   }
 }
@@ -45,7 +49,7 @@ export class GameController {
   private readonly game = new Game()
   private readonly board: BoardView
   private readonly hud: Hud
-  private readonly ai: AiPlayer | null
+  private readonly players: EnginePlayer[]
   private readonly visualizer: AiVisualizer | null
   private readonly clock: ChessClock
 
@@ -59,7 +63,7 @@ export class GameController {
   constructor(deps: Dependencies) {
     this.board = deps.board
     this.hud = deps.hud
-    this.ai = deps.ai
+    this.players = deps.players
     this.visualizer = deps.visualizer
 
     this.clock = new ChessClock(CONFIG.clock.seconds, {
@@ -69,10 +73,10 @@ export class GameController {
 
     this.board.setPosition(this.game.position)
     this.hud.material.update(this.game.position)
-    this.hud.sidebar.setStatus('Press Start to play')
+    this.hud.sidebar.setStatus(this.players.length > 1 ? 'Press Start to watch' : 'Press Start to play')
   }
 
-  /** The Start button: begins the clocks and allows moves. */
+  /** The Start button: begins the clocks and allows moves, or sets the engines going. */
   start(): void {
     if (this.started) return
     this.started = true
@@ -80,6 +84,30 @@ export class GameController {
     this.hud.sidebar.setStatus(this.statusText())
     this.clock.start(this.game.turn)
     this.hud.clocks.setActive(this.game.turn)
+    void this.continueGame()
+  }
+
+  get hasStarted(): boolean {
+    return this.started
+  }
+
+  /** Before the game starts, the engines can trade sides (in engine-versus-engine games). */
+  swapSides(): boolean {
+    if (this.started) return false
+    for (const player of this.players) player.color = player.color === 'w' ? 'b' : 'w'
+    this.hud.sidebar.setStatus('Press Start to watch')
+    return true
+  }
+
+  /** The engine playing `color`, if any. */
+  private playerFor(color: Color): EnginePlayer | undefined {
+    return this.players.find((player) => player.color === color)
+  }
+
+  /** "Rooke (White)" when an engine plays that side, plain "White" otherwise. */
+  private nameOf(color: Color): string {
+    const player = this.playerFor(color)
+    return player && this.players.length > 1 ? `${player.name} (${sideName(color)})` : sideName(color)
   }
 
   get thoughtsVisible(): boolean {
@@ -89,7 +117,7 @@ export class GameController {
   toggleThoughts(): void {
     this.thoughtsShown = !this.thoughtsShown
     this.hud.setThoughtsShown(this.thoughtsShown)
-    this.hud.log.setEnabled(this.thoughtsShown)
+    this.hud.setLogsEnabled(this.thoughtsShown)
     this.visualizer?.setVisible(this.thoughtsShown)
   }
 
@@ -116,7 +144,7 @@ export class GameController {
 
   private playerCanMove(): boolean {
     if (!this.started || this.busy || this.game.outcome) return false
-    return this.ai === null || this.game.turn !== this.ai.color
+    return !this.playerFor(this.game.turn)
   }
 
   private select(square: Square): void {
@@ -171,35 +199,43 @@ export class GameController {
     this.busy = false
   }
 
-  /** After a move: if it is the engine's turn, let it play. */
+  /** After a move: while it is an engine's turn, let it play. Two engines keep this going to the end. */
   private async continueGame(): Promise<void> {
-    if (!this.ai || this.game.outcome || this.game.turn !== this.ai.color) return
+    for (;;) {
+      const player = this.playerFor(this.game.turn)
+      if (!player || this.game.outcome || !this.started) return
 
-    this.busy = true
-    this.hud.sidebar.setStatus(`${this.statusText()} - thinking...`)
-    try {
-      const move = await this.ai.chooseMove(this.game.position, this.game.previousPositionHashes())
-      if (!move || this.game.outcome) return
-      await this.commit(move)
-    } catch (error) {
-      if (error instanceof AiCancelled) return
-      console.error('The engine failed to move:', error)
-      this.hud.sidebar.setStatus('The engine ran into an error')
-    } finally {
-      this.busy = false
+      this.busy = true
+      this.hud.sidebar.setStatus(`${this.statusText()} - thinking...`)
+      try {
+        const move = await player.chooseMove(this.game)
+        if (!move || this.game.outcome) return
+        await this.commit(move)
+      } catch (error) {
+        if (error instanceof AiCancelled) return
+        console.error(`${player.name} failed to move:`, error)
+        const message = error instanceof Error ? error.message : 'unknown error'
+        this.hud.sidebar.setStatus(`${player.name} ran into an error: ${message}`)
+        this.clock.stop()
+        this.hud.clocks.setActive(null)
+        return
+      } finally {
+        this.busy = false
+      }
     }
   }
 
   private endGame(outcome: Outcome): void {
     this.clock.stop()
-    this.ai?.cancel()
+    for (const player of this.players) player.cancel()
     this.visualizer?.clear()
     this.hud.clocks.setActive(null)
-    this.hud.sidebar.setStatus(describeOutcome(outcome))
-    void this.hud.announce(describeOutcome(outcome))
+    const text = describeOutcome(outcome, (color) => this.nameOf(color))
+    this.hud.sidebar.setStatus(text)
+    void this.hud.announce(text)
   }
 
   private statusText(): string {
-    return `${sideName(this.game.turn)}'s Turn${this.game.inCheck ? ' (CHECK)' : ''}`
+    return `${this.nameOf(this.game.turn)}'s Turn${this.game.inCheck ? ' (CHECK)' : ''}`
   }
 }

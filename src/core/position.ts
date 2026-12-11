@@ -47,6 +47,7 @@ interface Undo {
   move: Move | null
   castling: number
   epSquare: Square
+  epHashed: boolean
   halfmove: number
   hashLo: number
   hashHi: number
@@ -64,6 +65,8 @@ export class Position {
   castling = 0
   /** En passant target square, or -1 when there is none. */
   epSquare: Square = -1
+  /** Whether the en passant file is part of the current hash (an enemy pawn could take). */
+  private epHashed = false
   halfmove = 0
   fullmove = 1
   /** 64-bit Zobrist hash of the position, as two 32-bit halves. */
@@ -101,11 +104,44 @@ export class Position {
     if (castling?.includes('Q')) pos.castling |= WHITE_QUEENSIDE
     if (castling?.includes('k')) pos.castling |= BLACK_KINGSIDE
     if (castling?.includes('q')) pos.castling |= BLACK_QUEENSIDE
+    pos.castling &= pos.plausibleCastlingRights()
     pos.epSquare = ep && ep !== '-' ? parseSquare(ep) : -1
+    if (!pos.plausibleEpSquare()) pos.epSquare = -1
     pos.halfmove = Number(half) || 0
     pos.fullmove = Number(full) || 1
     pos.recomputeHash()
     return pos
+  }
+
+  /** Rights a FEN may claim: only where the king and that rook still stand on their home squares. */
+  private plausibleCastlingRights(): number {
+    const at = (sq: Square, char: string) => {
+      const p = this.board[sq]
+      return p !== null && fenChar(p) === char
+    }
+    let rights = 0
+    if (at(60, 'K') && at(63, 'R')) rights |= WHITE_KINGSIDE
+    if (at(60, 'K') && at(56, 'R')) rights |= WHITE_QUEENSIDE
+    if (at(4, 'k') && at(7, 'r')) rights |= BLACK_KINGSIDE
+    if (at(4, 'k') && at(0, 'r')) rights |= BLACK_QUEENSIDE
+    return rights
+  }
+
+  /**
+   * An en passant square from a FEN only makes sense on the right rank, empty,
+   * with the pawn that just double-pushed standing in front of it. Anything
+   * else would let the move generator invent captures.
+   */
+  private plausibleEpSquare(): boolean {
+    const sq = this.epSquare
+    if (sq < 0 || sq > 63) return false
+    const row = sq >> 3
+    const pusher = this.turn === 'w' ? 'b' : 'w'
+    if (row !== (this.turn === 'w' ? 2 : 5)) return false
+    const pawnSquare = sq + (this.turn === 'w' ? 8 : -8)
+    const origin = sq + (this.turn === 'w' ? -8 : 8)
+    const pawn = this.board[pawnSquare]
+    return !this.board[sq] && !this.board[origin] && pawn?.type === 'p' && pawn.color === pusher
   }
 
   static start(): Position {
@@ -158,7 +194,8 @@ export class Position {
     }
     lo ^= CASTLING_LO[this.castling]
     hi ^= CASTLING_HI[this.castling]
-    if (this.epSquare >= 0) {
+    this.epHashed = this.epSquare >= 0 && this.epPawnAdjacent()
+    if (this.epHashed) {
       lo ^= EP_FILE_LO[this.epSquare & 7]
       hi ^= EP_FILE_HI[this.epSquare & 7]
     }
@@ -188,24 +225,49 @@ export class Position {
   }
 
   /**
-   * Identity of the position for repetition detection: placement, side to
-   * move, castling rights, and an en passant square only when it matters.
+   * Identity of the position for repetition detection (FIDE 9.2): placement,
+   * side to move, castling rights, and the en passant square only when an en
+   * passant capture is actually legal, since only then are the possible moves
+   * different.
    */
   key(): string {
     const [placement, turn, rights] = this.toFen().split(' ')
-    return `${placement} ${turn} ${rights} ${this.epCapturePossible() ? this.epSquare : '-'}`
+    return `${placement} ${turn} ${rights} ${this.epCaptureLegal() ? this.epSquare : '-'}`
   }
 
-  private epCapturePossible(): boolean {
-    if (this.epSquare < 0) return false
-    // The side to move captures with a pawn standing next to the pushed pawn,
-    // i.e. one row "behind" the target square from the mover's point of view.
+  /**
+   * Squares of the side to move's pawns that stand next to the pawn that just
+   * double-pushed, i.e. one row "behind" the target square from the mover's
+   * point of view. -1 for each side where there is none.
+   */
+  private epCapturers(): [Square, Square] {
+    const found: [Square, Square] = [-1, -1]
+    if (this.epSquare < 0) return found
     const row = (this.epSquare >> 3) + (this.turn === 'w' ? 1 : -1)
     const col = this.epSquare & 7
-    for (const c of [col - 1, col + 1]) {
-      if (c < 0 || c > 7) continue
+    ;[col - 1, col + 1].forEach((c, i) => {
+      if (c < 0 || c > 7) return
       const p = this.board[row * 8 + c]
-      if (p && p.type === 'p' && p.color === this.turn) return true
+      if (p && p.type === 'p' && p.color === this.turn) found[i] = row * 8 + c
+    })
+    return found
+  }
+
+  /** Cheap test used for hashing: could an en passant capture be pseudo-legal at all? */
+  private epPawnAdjacent(): boolean {
+    const [a, b] = this.epCapturers()
+    return a >= 0 || b >= 0
+  }
+
+  /** Exact test: is there an en passant capture that doesn't leave the king in check? */
+  epCaptureLegal(): boolean {
+    for (const from of this.epCapturers()) {
+      if (from < 0) continue
+      const color = this.turn
+      this.makeMove({ from, to: this.epSquare, piece: 'p', captured: 'p', enPassant: true })
+      const legal = !this.inCheck(color)
+      this.unmakeMove()
+      if (legal) return true
     }
     return false
   }
@@ -218,6 +280,7 @@ export class Position {
       move,
       castling: this.castling,
       epSquare: this.epSquare,
+      epHashed: this.epHashed,
       halfmove: this.halfmove,
       hashLo: this.hashLo,
       hashHi: this.hashHi,
@@ -269,19 +332,21 @@ export class Position {
     hi ^= CASTLING_HI[this.castling] ^ CASTLING_HI[rights]
     this.castling = rights
 
-    if (this.epSquare >= 0) {
+    // The en passant file only enters the hash when an enemy pawn could take,
+    // so two positions that offer the same moves hash the same.
+    if (this.epSquare >= 0 && this.epHashed) {
       lo ^= EP_FILE_LO[this.epSquare & 7]
       hi ^= EP_FILE_HI[this.epSquare & 7]
     }
-    this.epSquare = move.doublePush ? (move.from + move.to) >> 1 : -1
-    if (this.epSquare >= 0) {
-      lo ^= EP_FILE_LO[this.epSquare & 7]
-      hi ^= EP_FILE_HI[this.epSquare & 7]
-    }
-
     this.halfmove = move.piece === 'p' || move.captured ? 0 : this.halfmove + 1
     if (color === 'b') this.fullmove++
     this.turn = them
+    this.epSquare = move.doublePush ? (move.from + move.to) >> 1 : -1
+    this.epHashed = this.epSquare >= 0 && this.epPawnAdjacent()
+    if (this.epHashed) {
+      lo ^= EP_FILE_LO[this.epSquare & 7]
+      hi ^= EP_FILE_HI[this.epSquare & 7]
+    }
     this.hashLo = lo ^ SIDE_LO
     this.hashHi = hi ^ SIDE_HI
   }
@@ -292,17 +357,19 @@ export class Position {
       move: null,
       castling: this.castling,
       epSquare: this.epSquare,
+      epHashed: this.epHashed,
       halfmove: this.halfmove,
       hashLo: this.hashLo,
       hashHi: this.hashHi,
     })
     let lo = this.hashLo ^ SIDE_LO
     let hi = this.hashHi ^ SIDE_HI
-    if (this.epSquare >= 0) {
+    if (this.epHashed) {
       lo ^= EP_FILE_LO[this.epSquare & 7]
       hi ^= EP_FILE_HI[this.epSquare & 7]
-      this.epSquare = -1
     }
+    this.epSquare = -1
+    this.epHashed = false
     this.hashLo = lo
     this.hashHi = hi
     this.halfmove++
@@ -322,6 +389,7 @@ export class Position {
 
     this.castling = undo.castling
     this.epSquare = undo.epSquare
+    this.epHashed = undo.epHashed
     this.halfmove = undo.halfmove
     this.hashLo = undo.hashLo
     this.hashHi = undo.hashHi

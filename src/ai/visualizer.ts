@@ -88,8 +88,14 @@ export class AiVisualizer {
     }
 
     if (kind === 'candidate') {
-      for (let at = 0; at < shaftLength; at += DASH + GAP) addCylinder(0.035, at, Math.min(at + DASH, shaftLength), ink)
-      addHead(0.11, ink)
+      // Dashed, but with a paper rim like the decision arrow, so it reads over pieces and hatching alike.
+      for (let at = 0; at < shaftLength; at += DASH + GAP) {
+        const to = Math.min(at + DASH, shaftLength)
+        addCylinder(0.07, at, to, rim)
+        addCylinder(0.045, at, to, ink)
+      }
+      addHead(0.15, rim, 0.05)
+      addHead(0.12, ink)
     } else {
       // A slightly larger paper rim under the ink, so it reads on dark squares too.
       addCylinder(0.095, 0, shaftLength, rim)

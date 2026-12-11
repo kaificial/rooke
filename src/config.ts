@@ -24,6 +24,15 @@ export const CONFIG = {
     /** Short pause before moving when the thought visuals are switched off. */
     quietMoveDelayMs: 300,
   },
+  /** Rooke vs Stockfish. */
+  match: {
+    /** Think time per move for both engines, so the contest is even. */
+    thinkTimeMs: 1500,
+    /** Stockfish's strength preset to start with (see STOCKFISH_LEVELS). */
+    defaultLevel: '2000',
+    /** The side Rooke plays until the watcher swaps. */
+    rookeColor: 'w' as Color,
+  },
   animation: {
     moveSeconds: 0.5,
     liftSeconds: 0.15,

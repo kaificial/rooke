@@ -2,6 +2,7 @@ import { CONFIG } from '../../config'
 import { showAlert } from '../alert'
 import { LOGO } from '../pixelArt'
 import { AiLog } from './aiLog'
+import type { Color } from '../../core'
 import { Clocks } from './clocks'
 import { MaterialTray } from './materialTray'
 import { MenuBar } from '../menuBar'
@@ -11,14 +12,26 @@ import type { SidebarEvents } from './sidebar'
 
 export interface HudEvents extends SidebarEvents {
   onToggleDither(): void
+  /** Rooke vs Stockfish only: pick Stockfish's strength. */
+  onStockfishLevel?(id: string): void
+  /** Rooke vs Stockfish only: trade sides before the game starts. */
+  onSwapSides?(): void
 }
 
 interface HudOptions {
   clockSeconds: number
-  /** Only the AI mode has thoughts to hide. */
+  /** Only modes with an engine have thoughts to hide. */
   showThoughtsToggle: boolean
   /** Whether the 1-bit dither look starts out on. */
   dither: boolean
+  /** Rooke vs Stockfish: the strength presets and the one chosen. */
+  stockfish?: { levels: readonly { id: string; label: string }[]; selected: string }
+}
+
+/** The two engines in a Rooke vs Stockfish game. */
+export interface Sides {
+  rooke: Color
+  stockfish: Color
 }
 
 /** Everything drawn over the 3D scene while a game is on. */
@@ -27,13 +40,21 @@ export class Hud {
   readonly sidebar: Sidebar
   readonly clocks: Clocks
   readonly material: MaterialTray
+  /** Rooke's thoughts (or the one engine's, in Versus AI). */
   readonly log: AiLog
+  /** Stockfish's thoughts, in its own window. Only in Rooke vs Stockfish. */
+  readonly stockfishLog: AiLog | null
+  private readonly logStack: HTMLElement
 
   constructor(events: HudEvents, options: HudOptions) {
     this.sidebar = new Sidebar(events, { showThoughtsToggle: options.showThoughtsToggle })
     this.clocks = new Clocks(options.clockSeconds)
     this.material = new MaterialTray()
-    this.log = new AiLog()
+    const watching = options.stockfish !== undefined
+    this.log = new AiLog(watching ? 'Rooke' : undefined)
+    this.stockfishLog = watching ? new AiLog('Stockfish') : null
+    this.logStack = document.createElement('div')
+    this.logStack.id = 'ai-logs'
     this.menuBar = new MenuBar(buildMenus(events, options))
   }
 
@@ -42,13 +63,34 @@ export class Hud {
     this.clocks.mount(this.menuBar.statusSlot)
     this.sidebar.mount()
     this.material.mount()
-    this.log.mount()
+    document.body.appendChild(this.logStack)
+    this.log.mount(this.logStack)
+    this.stockfishLog?.mount(this.logStack)
+  }
+
+  /** Labels the clocks and logs with who plays which colour, White's log on top. */
+  setSides(sides: Sides): void {
+    this.clocks.setNames({ [sides.rooke]: 'Rooke', [sides.stockfish]: 'Stockfish' } as Record<Color, string>)
+    this.log.setSide(sides.rooke)
+    this.stockfishLog?.setSide(sides.stockfish)
+    if (this.stockfishLog) this.logStack.classList.toggle('ai-logs--flip', sides.stockfish === 'w')
+  }
+
+  setLogsEnabled(enabled: boolean): void {
+    this.log.setEnabled(enabled)
+    this.stockfishLog?.setEnabled(enabled)
   }
 
   /** The game has begun: Start can't be pressed again, from the sidebar or the menu. */
   markStarted(): void {
     this.sidebar.markStarted()
     this.menuBar.updateItem('start', { disabled: true })
+    this.menuBar.updateItem('swap', { disabled: true })
+  }
+
+  /** Ticks the chosen Stockfish strength in its menu. */
+  setStockfishLevel(levels: readonly { id: string }[], selected: string): void {
+    for (const level of levels) this.menuBar.updateItem(`level-${level.id}`, { checked: level.id === selected })
   }
 
   setThoughtsShown(shown: boolean): void {
@@ -83,6 +125,21 @@ function buildMenus(events: HudEvents, options: HudOptions): Menu[] {
     },
   ]
   menus.push(view)
+  if (options.stockfish) {
+    const { levels, selected } = options.stockfish
+    menus.push({
+      label: 'Stockfish',
+      items: [
+        ...levels.map((level) => ({
+          id: `level-${level.id}`,
+          label: level.label,
+          checked: level.id === selected,
+          action: () => events.onStockfishLevel?.(level.id),
+        })),
+        { id: 'swap', label: 'Swap Sides', action: () => events.onSwapSides?.() },
+      ],
+    })
+  }
   menus.push({
     label: 'Engine',
     items: [

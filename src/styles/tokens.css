@@ -23,9 +23,12 @@
   /* Title-bar pinstripes. */
   --stripes: repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 3px);
 
-  --font-display: 'Bodoni Moda', 'Didot', Georgia, serif;
+  /* The game's own UI: two pixel fonts. */
   --font-ui: 'Silkscreen', 'Courier New', monospace;
   --font-data: 'VT323', 'Courier New', monospace;
+  /* The home page: a sans for headings and text, its mono for labels and figures. */
+  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', monospace;
 
   --shadow-hard: 2px 2px 0 var(--ink);
   --menu-height: 26px;
@@ -90,7 +93,7 @@
   padding: 7px 14px;
   cursor: pointer;
 }
-.btn:hover, .btn:active, .btn[aria-pressed='true'] {
+.btn:active, .btn[aria-pressed='true'] {
   background: var(--ink);
   color: var(--paper);
 }
@@ -108,6 +111,72 @@
   cursor: default;
 }
 .btn--default:disabled { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--slate); }
+
+/*
+ * ---- Pixel hover, shared by every button (.btn, and .px-hover for the rest) ----
+ * On hover or keyboard focus, four pixel corner brackets snap out around the
+ * box, and ink fills it from the left in hard steps that get denser as they
+ * go: 25% dither, 50%, 75%, then solid. The label flips to paper on the last
+ * step. Every keyframe holds (steps(1, end)), so nothing tweens smoothly.
+ */
+.btn, .px-hover {
+  --px-gap: 4px; /* how far the brackets sit outside the box */
+  position: relative;
+  isolation: isolate;
+}
+.btn--default { --px-gap: 7px; } /* clear the outer ring */
+:is(.btn, .px-hover)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+:is(.btn, .px-hover)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--ink) 0 0) top left / 6px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) top left / 2px 6px no-repeat,
+    linear-gradient(var(--ink) 0 0) top right / 6px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) top right / 2px 6px no-repeat,
+    linear-gradient(var(--ink) 0 0) bottom left / 6px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) bottom left / 2px 6px no-repeat,
+    linear-gradient(var(--ink) 0 0) bottom right / 6px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) bottom right / 2px 6px no-repeat;
+}
+:is(.btn, .px-hover):is(:hover, :focus-visible):not(:disabled, [aria-disabled='true']) {
+  z-index: 1; /* brackets overlap neighbours, e.g. in a segmented row */
+  outline: none; /* the brackets are the focus ring */
+}
+:is(.btn, .px-hover):is(:hover, :focus-visible):not(:disabled, [aria-disabled='true'], [aria-pressed='true']) {
+  animation: px-ink 0.24s steps(1, end) forwards;
+}
+:is(.btn, .px-hover):is(:hover, :focus-visible):not(:disabled, [aria-disabled='true'])::before {
+  animation: px-fill 0.24s steps(1, end) forwards;
+}
+:is(.btn, .px-hover):is(:hover, :focus-visible):not(:disabled, [aria-disabled='true'])::after {
+  animation: px-brackets 0.24s steps(1, end) forwards;
+}
+@keyframes px-fill {
+  0% { background: var(--dither-25); clip-path: inset(0 75% 0 0); }
+  25% { background: var(--dither-50); clip-path: inset(0 50% 0 0); }
+  50% { background: var(--dither-75); clip-path: inset(0 25% 0 0); }
+  75%, 100% { background: var(--ink); clip-path: inset(0); }
+}
+@keyframes px-brackets {
+  0% { opacity: 1; inset: 0; }
+  34% { opacity: 1; inset: calc(-0.5 * var(--px-gap)); }
+  67%, 100% { opacity: 1; inset: calc(-1 * var(--px-gap)); }
+}
+@keyframes px-ink {
+  0%, 74% { color: var(--ink); }
+  75%, 100% { color: var(--paper); }
+}
 
 /* ---- Alert: a modal window with an icon, a message and buttons ---- */
 .alert-backdrop {

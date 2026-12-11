@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Color, PieceType } from '../core'
+import { OUTLINE_WIDTH } from './materials'
 import type { Materials } from './materials'
 
 /** One mesh of a piece: a shared geometry plus where it sits. */
@@ -78,6 +79,26 @@ const BUILDERS: Record<PieceType, () => Part[]> = {
   ],
 }
 
+/** Radius of each piece's base where it meets the board. */
+const BASE_RADIUS: Record<PieceType, number> = { p: 0.35, r: 0.35, n: 0.4, b: 0.35, q: 0.35, k: 0.35 }
+
+/**
+ * The inverted-hull outline dips below the board along a piece's bottom edge,
+ * so the base would lose its outline exactly where it meets the squares. A flat
+ * ring on the board, just outside the base, draws that missing stretch.
+ */
+const contactCache = new Map<PieceType, THREE.BufferGeometry>()
+function contactRing(type: PieceType): THREE.BufferGeometry {
+  let ring = contactCache.get(type)
+  if (!ring) {
+    const r = BASE_RADIUS[type]
+    ring = new THREE.RingGeometry(r - 0.01, r + OUTLINE_WIDTH * 1.4, 48)
+    ring.rotateX(-Math.PI / 2)
+    contactCache.set(type, ring)
+  }
+  return ring
+}
+
 // Geometry is identical for both colors and every piece of a type, so build each once.
 const partCache = new Map<PieceType, Part[]>()
 
@@ -119,5 +140,9 @@ export function createPieceMesh(type: PieceType, color: Color, materials: Materi
     outline.userData.outline = true
     group.add(outline)
   }
+  const contact = new THREE.Mesh(contactRing(type), materials.contact[color])
+  contact.position.y = 0.004 // just above the square, clear of z-fighting
+  contact.userData.outline = true
+  group.add(contact)
   return group
 }
